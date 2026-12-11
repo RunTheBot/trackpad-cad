@@ -149,7 +149,7 @@ pub fn run(device: &str, sink: &mut Sink) -> Result<()> {
                 }
             } else {
                 ensure!(
-                    bytes as usize % size_of::<InputEvent>() == 0,
+                    (bytes as usize).is_multiple_of(size_of::<InputEvent>()),
                     "Truncated evdev packet."
                 );
                 for event in &events[..bytes as usize / size_of::<InputEvent>()] {
