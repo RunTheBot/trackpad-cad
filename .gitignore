@@ -1,0 +1,6 @@
+.tools/
+legacy/
+target/
+dist/
+*.user
+*.log

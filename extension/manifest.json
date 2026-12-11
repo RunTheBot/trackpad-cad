@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "TrackPad CAD — native Onshape bridge",
+  "version": "2.0.1",
+  "description": "Connects Onshape's six-axis navigation API to the native Rust trackpad app. Does not read or infer touchpad gestures.",
+  "content_scripts": [{
+    "matches": ["https://cad.onshape.com/*"],
+    "js": ["driver-socket.js", "onshape.js"],
+    "run_at": "document_start",
+    "world": "MAIN",
+    "all_frames": false
+  }]
+}

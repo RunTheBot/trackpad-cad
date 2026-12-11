@@ -1,0 +1,109 @@
+# TrackPad CAD 2
+
+A Rust rewrite of TrackPad CAD, focused on native trackpad navigation in Onshape. One compiled application owns contact capture, gesture recognition, settings, diagnostics, and the local six-axis navigation service. There is no PowerShell, runtime C# compilation, extracted script payload, or .NET dependency.
+
+**The browser is not the input device.** Rust reads individual trackpad contacts through an OS adapter. The relative angle between two contacts produces roll around the screen normal. The small browser helper connects Onshape's existing 3Dconnexion navigation client to this app and reports which canvas is active. It does not infer motion from wheel events or synthesize mouse drags.
+
+## Run
+
+For Windows, download the Windows x64 ZIP from [Releases](https://github.com/RunTheBot/trackpad-cad/releases), extract it, and open `trackpad-cad.exe`. The browser helper is in the included `extension` folder.
+
+To build from source:
+
+With a current stable Rust toolchain:
+
+```sh
+cargo run --release
+```
+
+The app opens a native desktop window built with [Rune](https://github.com/anomalyco/rune). Motion, Roll, Connection, and Advanced pages contain speed controls, adjustable roll recognition, independent smoothing, live connection status, and preferences. For subsequent launches, run `target/release/trackpad-cad` (`trackpad-cad.exe` on Windows). No browser window, Node.js, or separate web build is needed for the interface. The loopback service on port 17831 connects to Onshape in the background.
+
+1. Exit the old TrackPad CAD tray app; it uses the same local port.
+2. In Chrome, Edge, or another Chromium browser, open the extensions page, enable developer mode, and load this repository's **extension** directory using **Load unpacked**. Remove/disable the old TrackPad CAD detector extension.
+3. Reload your Onshape document. Allow loopback/local-network access if your browser requests it.
+4. Enable navigation in the desktop window or press **F8** while Onshape is focused. Hover over `canvas#canvas` in the graphics area.
+
+| Gesture | Navigation |
+| --- | --- |
+| Two-finger translation | Orbit |
+| Shift + two-finger translation | Pan |
+| Pinch | Zoom |
+| Twist two fingers | Roll around the screen normal |
+
+Moving into toolbars, blurring the tab, hiding the page, losing the helper connection, or pausing navigation stops routing. The helper suppresses duplicate browser scroll/zoom only while the native app is ready and owns the active canvas. Motion settings preview immediately; **Save preferences** persists them. Closing the desktop window exits the app.
+
+## Smoothness
+
+Orbit speed defaults to 3×, including after **Reset motion**.
+
+The **Roll** tab provides four independent controls. **Twist threshold** sets the activation angle (0–10°, default 0°). **Roll rejection** adjusts how strongly the recognizer suppresses angle jitter and translation-led drift (0–100%, default 10%). Lower rejection allows more mixed movement; 0% disables intent rejection. Set both threshold and rejection to zero for direct twist input. **Roll smoothing** controls time filtering (default 0 ms). **Roll amplification** multiplies the recognized physical angle (default 2×): 1× preserves it; 2× turns a 30° twist into 60° of roll. These controls preview immediately; **Save preferences** persists them as `rollThresholdDegrees`, `rollFilterStrength` (0–1), `rollSmoothingMs`, and `rollSpeed`.
+
+The default recognition settings allow small twists while retaining light rejection of accidental roll. For stronger filtering, increase the threshold and rejection: 2° and 50% require at least 0.4 mm of tangential finger travel dominating translation and pinch by 1.25:1. Brief uneven movement does not interrupt a recognized twist; sustained translation or pinch relocks roll. Amplification and overall speed do not affect recognition. The base mapping remains 1:1, including the initial activation angle, before amplification.
+
+Onshape's motion state stays active across consecutive updates in a gesture. Each frame has its own `transaction=1` / camera writes / `transaction=0` sequence so the client can render it while the gesture is held. These writes are sent together in order; only the final commit acknowledgment completes the frame. Camera state is read at the beginning of a gesture and reused between updates, removing repeated read round trips. Ordinary orbit, pan, and roll updates require one camera write. The motion session ends after 80 ms without new motion; focus loss cancels it immediately. Windows capture requests 1 ms timer resolution during its lifetime to reduce scheduler jitter.
+
+The desktop **Smoothing** slider controls pan, zoom, and orbit filtering from 0 to 40 ms; the default is 12 ms. **Roll smoothing** is independent, from 0 to 80 ms, defaulting to 0 ms for direct angular response. Set both controls to 0 for an unfiltered comparison. Filtering retains un-emitted displacement while a gesture is held rather than reducing movement sensitivity. Lifting either finger clears the filter and queued camera motion immediately. Gesture identities reject old buffered packets and late camera acknowledgments, so releasing cannot replay a delayed batch. Changing contacts or modifiers and losing routing also cancel earlier motion. This is an independently implemented filter; it is not a reproduction of an undocumented 3DxWare algorithm.
+
+The helper restores its navigation session after native-app restarts, including mouse/controller creation, subscriptions, and focus. This reconnect is separate from the helper's control channel. Capture readiness is resent if the input adapter finishes starting after the helper connects. After updating the helper files, reload the extension and the Onshape tab once to install this behavior. Subsequent native-app restarts do not require reloading Onshape. The app still starts paused unless **Start enabled** is checked in Advanced settings.
+
+3DxWare and a virtual SpaceMouse driver are not needed for this Onshape path. The helper redirects only 3Dconnexion discovery and driver WebSockets; other Onshape requests keep their original behavior. On Linux it enables Onshape's Windows-only driver discovery path. On macOS it keeps the original platform identifier and keyboard conventions.
+
+## Platform adapters
+
+| Platform | Native contact source | Status and requirements |
+| --- | --- | --- |
+| Windows | Precision Touchpad Raw Input / HID descriptors | Desktop build and automated tests pass. Physical smoothness comparison still required. Requires calibrated complete parallel reports; hybrid/serial reports are rejected with diagnostics. |
+| Linux | Passive evdev type-B multitouch slots | Native adapter previously type-checked; desktop build and physical testing still required. Requires read access to the selected calibrated touchpad device. |
+| macOS | Dynamically loaded MultitouchSupport contact callbacks | Native adapter previously type-checked; desktop build and physical testing still required. Uses a private Apple API. Input Monitoring permission may be required. |
+
+For Linux device selection:
+
+```sh
+trackpad-cad --device /dev/input/eventN
+```
+
+The app auto-detects a readable calibrated touchpad if no device is specified. Grant read access to that particular touchpad device using your distribution's device-access mechanism, then use **Retry trackpad capture**. The app never changes device permissions or global OS gesture settings. OS gestures assigned to three or four fingers remain OS gestures.
+
+These are implemented adapters, not a claim of end-to-end verification on hardware that was unavailable here. Safari is not packaged with a helper. This version targets Onshape; the old native-CAD virtual HID output path is not included. Three-finger taps are recognized in the engine, but frame-selection output and double-tap pivot are not connected in this rewrite.
+
+## Settings and migration
+
+Settings live in `TrackPad CAD/settings.json` under the platform's local configuration directory (normally `%LOCALAPPDATA%` on Windows, `~/Library/Application Support` on macOS, and `$XDG_CONFIG_HOME` or `~/.config` on Linux). Use `--config-dir PATH` to choose an isolated directory.
+
+On Windows, first launch imports compatible sensitivity, toggle-key, and Onshape URL settings from the old `%LOCALAPPDATA%/TrackPad CAD/runtime/TrackPad CAD.json`, if present. It leaves the old installation and settings untouched and starts paused. The old native sensitivity scale of 30 maps to 1×. Settings are validated before an atomic save; invalid files are reported rather than silently overwritten. `startEnabled` is false by default. The enable switch is a session setting, so pausing does not rewrite configuration.
+
+## Development
+
+```sh
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings
+cargo test --all-targets
+node --test tests/helper.test.cjs
+cargo run -- replay examples/roll.jsonl
+cargo run -- ui-preview target/ui-motion.png --tree target/ui-motion.json
+cargo run -- ui-preview target/ui-roll.png --page roll
+cargo run -- ui-preview target/ui-advanced.png --page advanced --width 620 --height 620
+```
+
+Replay prints semantic motion frames without accessing input hardware or connecting to CAD. `--no-capture --config-dir PATH` opens an isolated desktop window with capture disabled. Add `--headless` to run only the bridge service for integration testing. The contact format is JSONL with `ms`, `contacts: [{id,x,y}]` in millimetres, and optional `shift`.
+
+`ui-preview` renders the actual Rune interface to PNG with temporary preferences and no capture or bridge service. `--tree` writes its element tree; `--page` selects `motion`, `roll`, `connection`, or `advanced`. UI tests drive the same Rune controls to verify live previews, saving, navigation toggles, and reset behavior. Rune and its required renderer, text, and windowing forks are pinned to the same revision in `Cargo.toml` and `Cargo.lock`.
+
+| Module | Responsibility |
+| --- | --- |
+| `src/capture/` | OS-specific input and bounded native lifetime |
+| `src/gesture.rs` | Contact identity, two-finger geometry, rebasing, stale-input release |
+| `src/smoothing.rs` | Time-based smoothing with retained displacement |
+| `src/desktop.rs` | Native settings window, live previews, status, diagnostics |
+| `src/navigation.rs` | Camera-space orbit, pan, zoom, and roll math |
+| `src/protocol.rs` | Onshape's WAMP v1 navigation property exchange and RPC timeout |
+| `src/server.rs` | Background loopback bridge, target gating, settings, WebSocket sessions |
+| `extension/onshape.js` | Driver endpoint redirection and canvas/focus metadata |
+
+The service binds only to `127.0.0.1:17831`, checks Host and WebSocket Origin, and limits message sizes. The desktop window controls shared application state directly. The diagnostic HTTP API requires a per-run token and the local Origin for changes. Only the Onshape origin is accepted for navigation connections. Motion queues are bounded; focus loss and missing RPC responses discard queued motion.
+
+## Verification limits
+
+Automated tests cover geometric roll, pinch, contact transitions, stale release, settings migration and persistence, the navigation RPC exchange, focus gating, large Onshape startup messages, browser routing, and helper disconnect behavior. The navigation test client renders only on transaction commit, and requires multiple frames to render before gesture release. Compile checks can verify Unix adapter types but cannot validate private Apple ABI behavior, Linux device permissions/calibration, or real Onshape camera behavior. Those need testing on the intended devices before treating the Unix builds as production releases.
+
+See [THIRD_PARTY.md](THIRD_PARTY.md) for source references and provenance.

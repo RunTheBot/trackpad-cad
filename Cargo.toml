@@ -1,0 +1,45 @@
+[package]
+name = "trackpad-cad"
+version = "2.0.0"
+edition = "2024"
+description = "Native multitouch trackpad navigation for Onshape"
+publish = false
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", features = ["ws"] }
+clap = { version = "4", features = ["derive"] }
+dirs = "6"
+rune = { git = "https://github.com/anomalyco/rune", rev = "720a619c8cc7696a5abbd9585b6724b2f1e2f3d6", default-features = false, features = ["accessibility", "embedded-fonts", "metal-backend", "png", "tooling", "wayland-csd-frame", "wayland-csd-title", "x11"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "720a619c8cc7696a5abbd9585b6724b2f1e2f3d6", default-features = false }
+futures-util = "0.3"
+glam = "0.30"
+rand = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Devices_HumanInterfaceDevice", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+lto = "thin"
+strip = true
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+tokio-tungstenite = "0.29"
+
+# Rune's renderer, text layout and native shell require these matching forks.
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "720a619c8cc7696a5abbd9585b6724b2f1e2f3d6" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "720a619c8cc7696a5abbd9585b6724b2f1e2f3d6" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "720a619c8cc7696a5abbd9585b6724b2f1e2f3d6" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "720a619c8cc7696a5abbd9585b6724b2f1e2f3d6" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "720a619c8cc7696a5abbd9585b6724b2f1e2f3d6" }
