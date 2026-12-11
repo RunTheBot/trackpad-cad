@@ -1,0 +1,141 @@
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+
+const platforms = {
+  'linux-x64': { host: 'linux', target: 'x86_64-unknown-linux-gnu' },
+  'macos-arm64': { host: 'darwin', target: 'aarch64-apple-darwin', cpu: 0x0100000c },
+  'macos-x64': { host: 'darwin', target: 'x86_64-apple-darwin', cpu: 0x01000007 },
+};
+
+function run(command, args, options = {}) {
+  return execFileSync(command, args, { stdio: 'inherit', ...options });
+}
+
+async function copy(source, destination) {
+  await fs.mkdir(path.dirname(destination), { recursive: true });
+  await fs.cp(source, destination, { recursive: true, preserveTimestamps: true });
+}
+
+async function exists(file) {
+  try { await fs.access(file); return true; } catch { return false; }
+}
+
+async function notices(metadata, destination) {
+  await fs.mkdir(destination, { recursive: true });
+  const index = [
+    '# Dependency notices', '',
+    'License texts for the locked target dependency graph, including build and test dependencies.', '',
+    '| Package | Version | License | Source |', '| --- | --- | --- | --- |',
+  ];
+  for (const pkg of metadata.packages.toSorted((a, b) => a.name.localeCompare(b.name))) {
+    if (pkg.name === 'trackpad-cad') continue;
+    const root = path.dirname(pkg.manifest_path);
+    const slug = `${pkg.name}-${pkg.version}`;
+    const files = new Set((await fs.readdir(root, { withFileTypes: true }))
+      .filter(file => file.isFile() && /license|licence|copying|notice|^ofl|unlicense/i.test(file.name))
+      .map(file => path.join(root, file.name)));
+    if (pkg.license_file) files.add(path.resolve(root, pkg.license_file));
+    for (const file of files) {
+      if (await exists(file)) await copy(file, path.join(destination, slug, path.basename(file)));
+    }
+    index.push(`| ${pkg.name} | ${pkg.version} | ${(pkg.license ?? 'See license file').replaceAll('|', ' or ')} | ${pkg.repository ?? pkg.source ?? ''} |`);
+  }
+  const rune = metadata.packages.find(pkg => pkg.name === 'rune');
+  if (!rune) throw new Error('Rune dependency is missing from the release metadata.');
+  const root = path.resolve(path.dirname(rune.manifest_path), '../..');
+  for (const file of ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'crates/rune/assets/Inter-LICENSE.txt', 'crates/rune/assets/IBMPlexMono-LICENSE.txt']) {
+    await copy(path.join(root, file), path.join(destination, 'rune', path.basename(file)));
+  }
+  const sysroot = execFileSync('rustc', ['--print', 'sysroot'], { encoding: 'utf8' }).trim();
+  for (const file of ['COPYRIGHT-library.html', 'LICENSE-MIT', 'LICENSE-APACHE']) {
+    const source = path.join(sysroot, 'share/doc/rust', file);
+    if (await exists(source)) await copy(source, path.join(destination, `Rust-${file}`));
+  }
+  await fs.writeFile(path.join(destination, 'DEPENDENCIES.md'), `${index.join('\n')}\n`);
+}
+
+function verifyBinary(bytes, platform) {
+  if (platform.host === 'linux') {
+    if (!bytes.subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46])) || bytes.readUInt16LE(18) !== 62) {
+      throw new Error('Expected an x86-64 Linux ELF executable.');
+    }
+  } else if (bytes.readUInt32LE(0) !== 0xfeedfacf || bytes.readUInt32LE(4) !== platform.cpu) {
+    throw new Error('The Mach-O executable does not match the requested macOS architecture.');
+  }
+}
+
+async function pack(tag, name, target, metadataFile, output, docs) {
+  const platform = platforms[name];
+  if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag)) throw new Error('Invalid release tag.');
+  if (!platform || platform.target !== target || platform.host !== process.platform) {
+    throw new Error('Package platform, Rust target, and build host must match.');
+  }
+  const version = tag.slice(1);
+  const metadata = JSON.parse(await fs.readFile(metadataFile, 'utf8'));
+  const pkg = metadata.packages.find(pkg => pkg.name === 'trackpad-cad');
+  if (pkg?.version !== version) throw new Error('Release tag does not match Cargo package version.');
+  const binary = path.resolve('target', target, 'release/trackpad-cad');
+  verifyBinary(await fs.readFile(binary), platform);
+  const base = `trackpad-cad-${tag}-${name}`;
+  const out = path.resolve(output);
+  const stage = path.join(out, base);
+  // Never delete or reuse an existing staging tree, which could contain stale files.
+  await fs.mkdir(stage, { recursive: false });
+  for (const file of ['README.md', 'THIRD_PARTY.md']) await copy(path.join(docs, file), path.join(stage, file));
+  await copy('Cargo.lock', path.join(stage, 'Cargo.lock'));
+  await copy('extension', path.join(stage, 'extension'));
+  await notices(metadata, path.join(stage, 'licenses'));
+  const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  await fs.writeFile(path.join(stage, 'VERSION.txt'), `TrackPad CAD ${version}\nCommit: ${sha}\nPlatform: ${name}\n`);
+  if (platform.host === 'darwin') {
+    const app = path.join(stage, 'TrackPad CAD.app');
+    const executable = path.join(app, 'Contents/MacOS/trackpad-cad');
+    await copy(binary, executable);
+    await fs.chmod(executable, 0o755);
+    await fs.writeFile(path.join(app, 'Contents/Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>trackpad-cad</string>
+<key>CFBundleIdentifier</key><string>app.trackpad-cad.desktop</string>
+<key>CFBundleName</key><string>TrackPad CAD</string>
+<key>CFBundleDisplayName</key><string>TrackPad CAD</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>${version}</string>
+<key>CFBundleVersion</key><string>${version}</string>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>\n`);
+    run('codesign', ['--force', '--deep', '--sign', '-', app]);
+    run('codesign', ['--verify', '--deep', '--strict', app]);
+    run('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', stage, path.join(out, `${base}.zip`)]);
+  } else {
+    const executable = path.join(stage, 'trackpad-cad');
+    await copy(binary, executable);
+    await fs.chmod(executable, 0o755);
+    run('tar', ['-czf', path.join(out, `${base}.tar.gz`), '-C', out, base]);
+  }
+  console.log(`Packaged ${base} from ${sha}`);
+}
+
+async function checksums(directory, output) {
+  const files = (await fs.readdir(directory)).filter(file => /\.(zip|tar\.gz)$/.test(file)).sort();
+  if (!files.length) throw new Error('No release archives found.');
+  const lines = [];
+  for (const file of files) {
+    const bytes = await fs.readFile(path.join(directory, file));
+    lines.push(`${crypto.createHash('sha256').update(bytes).digest('hex')}  ${file}`);
+  }
+  await fs.writeFile(output, `${lines.join('\n')}\n`);
+  console.log(`Checksums written for ${files.length} release archives.`);
+}
+
+const [command, ...args] = process.argv.slice(2);
+if (command === 'package' && args.length === 6) {
+  await fs.mkdir(path.resolve(args[4]), { recursive: true });
+  await pack(...args);
+} else if (command === 'checksums' && args.length === 2) {
+  await checksums(...args);
+} else {
+  throw new Error('Usage: package-release.mjs package TAG PLATFORM TARGET METADATA OUTPUT DOCS | checksums DIRECTORY OUTPUT');
+}

@@ -6,7 +6,16 @@ A Rust rewrite of TrackPad CAD, focused on native trackpad navigation in Onshape
 
 ## Run
 
-For Windows, download the Windows x64 ZIP from [Releases](https://github.com/RunTheBot/trackpad-cad/releases), extract it, and open `trackpad-cad.exe`. The browser helper is in the included `extension` folder.
+Download the package for your computer from [Releases](https://github.com/RunTheBot/trackpad-cad/releases):
+
+| Platform | Package | Launch after extracting |
+| --- | --- | --- |
+| Windows x64 | `windows-x64.zip` | `trackpad-cad.exe` |
+| Linux x64 | `linux-x64.tar.gz` | `./trackpad-cad` |
+| macOS Apple Silicon | `macos-arm64.zip` | `TrackPad CAD.app` |
+| macOS Intel | `macos-x64.zip` | `TrackPad CAD.app` |
+
+Each archive includes the browser helper in `extension`. macOS packages are ad-hoc signed and are not Apple-notarized. Linux packages are built on Ubuntu 22.04; a desktop with the required Wayland/X11 runtime libraries and read access to the touchpad is needed. Native capture on Linux and macOS remains experimental pending physical-device testing.
 
 To build from source:
 
@@ -53,8 +62,8 @@ The helper restores its navigation session after native-app restarts, including 
 | Platform | Native contact source | Status and requirements |
 | --- | --- | --- |
 | Windows | Precision Touchpad Raw Input / HID descriptors | Desktop build and automated tests pass. Physical smoothness comparison still required. Requires calibrated complete parallel reports; hybrid/serial reports are rejected with diagnostics. |
-| Linux | Passive evdev type-B multitouch slots | Native adapter previously type-checked; desktop build and physical testing still required. Requires read access to the selected calibrated touchpad device. |
-| macOS | Dynamically loaded MultitouchSupport contact callbacks | Native adapter previously type-checked; desktop build and physical testing still required. Uses a private Apple API. Input Monitoring permission may be required. |
+| Linux | Passive evdev type-B multitouch slots | Build and automated tests run in CI. Physical testing still required. Requires read access to the selected calibrated touchpad device. |
+| macOS | Dynamically loaded MultitouchSupport contact callbacks | Build and automated tests run in CI. Physical testing still required. Uses a private Apple API. Input Monitoring permission may be required. |
 
 For Linux device selection:
 
@@ -88,6 +97,8 @@ cargo run -- ui-preview target/ui-advanced.png --page advanced --width 620 --hei
 Replay prints semantic motion frames without accessing input hardware or connecting to CAD. `--no-capture --config-dir PATH` opens an isolated desktop window with capture disabled. Add `--headless` to run only the bridge service for integration testing. The contact format is JSONL with `ms`, `contacts: [{id,x,y}]` in millimetres, and optional `shift`.
 
 `ui-preview` renders the actual Rune interface to PNG with temporary preferences and no capture or bridge service. `--tree` writes its element tree; `--page` selects `motion`, `roll`, `connection`, or `advanced`. UI tests drive the same Rune controls to verify live previews, saving, navigation toggles, and reset behavior. Rune and its required renderer, text, and windowing forks are pinned to the same revision in `Cargo.toml` and `Cargo.lock`.
+
+The **Build Unix release packages** workflow builds and tests an existing release tag on Linux x64, macOS Apple Silicon, and macOS Intel. It bundles each executable with the browser helper and dependency notices, attaches the archives to that release, and updates checksums for all downloads. It can be started manually for an existing tag and runs when future releases are published.
 
 | Module | Responsibility |
 | --- | --- |

@@ -1,0 +1,113 @@
+name: Build Unix release packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to build
+        required: true
+        default: v2.0.0
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Package ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            platform: linux-x64
+          - os: macos-15
+            target: aarch64-apple-darwin
+            platform: macos-arm64
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            platform: macos-x64
+    runs-on: ${{ matrix.os }}
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      CARGO_BUILD_JOBS: 2
+    defaults:
+      run:
+        working-directory: source
+        shell: bash
+    steps:
+      - name: Check out exact release source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          path: source
+          persist-credentials: false
+      - name: Check out packaging tools
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: tooling
+          persist-credentials: false
+      - name: Install Linux build libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev libfontconfig1-dev mesa-vulkan-drivers
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Test tagged source
+        run: cargo test --locked --all-targets --target '${{ matrix.target }}'
+      - name: Build optimized executable
+        run: cargo build --locked --release --target '${{ matrix.target }}'
+      - name: Verify executable and package it
+        env:
+          RELEASE_PLATFORM: ${{ matrix.platform }}
+          RELEASE_TARGET: ${{ matrix.target }}
+        run: |
+          "target/$RELEASE_TARGET/release/trackpad-cad" --version
+          "target/$RELEASE_TARGET/release/trackpad-cad" replay examples/roll.jsonl
+          cargo metadata --locked --format-version 1 --filter-platform "$RELEASE_TARGET" > target/release-metadata.json
+          node ../tooling/scripts/package-release.mjs package "$RELEASE_TAG" "$RELEASE_PLATFORM" "$RELEASE_TARGET" target/release-metadata.json dist ../tooling
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: |
+            source/dist/*.zip
+            source/dist/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    name: Attach packages and update checksums
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: packages
+      - name: Upload verified platform packages
+        shell: bash
+        run: |
+          gh release view "$RELEASE_TAG"
+          shopt -s nullglob
+          assets=(packages/*.zip packages/*.tar.gz)
+          test "${#assets[@]}" -eq 3
+          gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+      - name: Refresh checksums for all release downloads
+        shell: bash
+        run: |
+          gh release download "$RELEASE_TAG" --pattern '*.zip' --pattern '*.tar.gz' --dir downloaded
+          node scripts/package-release.mjs checksums downloaded SHA256SUMS.txt
+          gh release upload "$RELEASE_TAG" SHA256SUMS.txt --clobber
