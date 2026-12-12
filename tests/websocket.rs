@@ -43,6 +43,7 @@ async fn send(socket: &mut Socket, value: Value) {
 fn camera_read(property: &str) -> Value {
     match property {
         "model.extents" => json!([-1., -1., -1., 1., 1., 1.]),
+        "pivot.position" => json!([0., 0., 0.]),
         "view.perspective" => json!(false),
         "view.affine" => json!([
             1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 10., 1.

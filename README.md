@@ -84,6 +84,8 @@ Press and release Control twice quickly while hovering over a model surface to s
 
 Use **Motion → Show orbit point** to toggle the dot. The change previews immediately; **Save preferences** keeps it between launches. Hiding the dot leaves double-Control selection and the orbit center unchanged.
 
+**Motion → Auto rotation center** uses Onshape's own SpaceMouse pivot calculation at the start of each gesture. It is on by default. Double Control overrides it with a manual point; switch Auto off and back on to resume automatic selection. With Auto off and no manual point, navigation uses the model center. The center stays fixed within each gesture for smooth motion.
+
 ## Settings and migration
 
 Settings live in `TrackPad CAD/settings.json` under the platform's local configuration directory (normally `%LOCALAPPDATA%` on Windows, `~/Library/Application Support` on macOS, and `$XDG_CONFIG_HOME` or `~/.config` on Linux). Use `--config-dir PATH` to choose an isolated directory.

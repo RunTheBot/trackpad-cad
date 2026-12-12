@@ -16,6 +16,7 @@ const CONTROLLER: &str = "wss://127.51.68.120/3dconnexion3dcontroller/controller
 #[derive(Clone, Copy)]
 enum Step {
     Model,
+    Pivot,
     Perspective,
     Affine,
     Extents,
@@ -114,6 +115,10 @@ impl Protocol {
         outgoing
     }
     pub fn configure(&mut self, settings: &Settings) {
+        if settings.auto_rotation_center != self.current_settings.auto_rotation_center {
+            self.selected_pivot = None;
+            self.cached = None;
+        }
         self.current_settings = settings.clone();
     }
     pub fn welcome() -> Value {
@@ -337,7 +342,7 @@ impl Protocol {
         settings: &Settings,
         allowed: bool,
     ) -> Result<Vec<Value>> {
-        self.current_settings = settings.clone();
+        self.configure(settings);
         let a = message
             .as_array()
             .context("WAMP message must be an array.")?;
@@ -453,13 +458,33 @@ impl Protocol {
                     self.chain = Some(chain);
                     return Ok(vec![]);
                 }
-                if kind == 4 {
+                if kind == 4 && !matches!(chain.step, Step::Pivot) {
                     return Ok(self.cancel_after_error());
                 }
                 let value = a.get(2).context("Missing camera result.")?;
                 let outgoing = match chain.step {
                     Step::Model => {
                         chain.view.model = array(value)?;
+                        if settings.auto_rotation_center && self.selected_pivot.is_none() {
+                            chain.step = Step::Pivot;
+                            let (id, request) = self.rpc("self:read", "pivot.position", None);
+                            chain.id = id;
+                            self.chain = Some(chain);
+                            return Ok(vec![request]);
+                        }
+                        chain.step = Step::Perspective;
+                        let (id, request) = self.rpc("self:read", "view.perspective", None);
+                        chain.id = id;
+                        vec![request]
+                    }
+                    Step::Pivot => {
+                        chain.view.pivot = if kind == 3 {
+                            array::<3>(value)
+                                .ok()
+                                .filter(|p| p.iter().all(|v| v.abs() < 1e20))
+                        } else {
+                            None
+                        };
                         chain.step = Step::Perspective;
                         let (id, request) = self.rpc("self:read", "view.perspective", None);
                         chain.id = id;
@@ -684,6 +709,7 @@ mod tests {
                 self.reads += 1;
                 match property {
                     "model.extents" => json!(self.view.model),
+                    "pivot.position" => json!(self.view.pivot_position()),
                     "view.perspective" => json!(self.view.perspective),
                     "view.affine" => json!(self.view.affine),
                     "view.extents" => json!(self.view.extents),
@@ -753,6 +779,43 @@ mod tests {
             roll: value,
             ..Motion::default()
         }
+    }
+    #[test]
+    fn auto_center_refreshes_between_gestures_and_manual_pick_overrides_until_mode_changes() {
+        let mut p = connected();
+        let mut client = Client::default();
+        client.view.pivot = Some([0.7, 0.3, 0.]);
+        let frame = p.motion(roll(0.1));
+        deliver(&mut p, &mut client, frame);
+        assert_eq!(client.pivot_position, Some([0.7, 0.3, 0.]));
+        let reads = client.reads;
+        let frame = p.motion(roll(0.1));
+        deliver(&mut p, &mut client, frame);
+        assert_eq!(
+            client.reads, reads,
+            "Auto must not add reads within a gesture"
+        );
+        let stop = p.cancel();
+        deliver(&mut p, &mut client, stop);
+        client.view.pivot = Some([-0.4, 0.6, 0.]);
+        let frame = p.motion(roll(0.1));
+        deliver(&mut p, &mut client, frame);
+        assert_eq!(client.pivot_position, Some([-0.4, 0.6, 0.]));
+        let stop = p.cancel();
+        deliver(&mut p, &mut client, stop);
+        p.selected_pivot = Some([0.1, 0.2, 0.]);
+        let frame = p.motion(roll(0.1));
+        deliver(&mut p, &mut client, frame);
+        assert_eq!(client.pivot_position, Some([0.1, 0.2, 0.]));
+        let mut settings = Settings {
+            auto_rotation_center: false,
+            ..Settings::default()
+        };
+        p.configure(&settings);
+        settings.auto_rotation_center = true;
+        p.configure(&settings);
+        assert!(p.selected_pivot.is_none());
+        assert!(p.cached.is_none());
     }
     fn deliver_pick(p: &mut Protocol, client: &mut Client, events: Vec<Value>) {
         let mut pending: VecDeque<_> = events.into();
@@ -913,7 +976,7 @@ mod tests {
         }
         assert_eq!(client.rendered, 3);
         assert_eq!(client.starts, 1);
-        assert_eq!(client.reads, 4);
+        assert_eq!(client.reads, 5);
         let angle = client.view.affine[1].atan2(client.view.affine[0]);
         assert!((angle - 0.6).abs() < 1e-10);
         p.last_input = Some(Instant::now() - Duration::from_millis(100));
