@@ -10,3 +10,5 @@
 *.md text eol=lf
 *.png binary
 *.zip binary
+*.mjs text eol=lf
+*.svg text eol=lf

@@ -13,7 +13,6 @@ Download the package for your computer from [Releases](https://github.com/RunThe
 | Windows x64 | `windows-x64.zip` | `trackpad-cad.exe` |
 | Linux x64 | `linux-x64.tar.gz` | `./trackpad-cad` |
 | macOS Apple Silicon | `macos-arm64.zip` | `TrackPad CAD.app` |
-| macOS Intel | `macos-x64.zip` | `TrackPad CAD.app` |
 
 Each archive includes the browser helper in `extension`. macOS packages are ad-hoc signed and are not Apple-notarized. Linux packages are built on Ubuntu 22.04; a desktop with the required Wayland/X11 runtime libraries and read access to the touchpad is needed. Native capture on Linux and macOS remains experimental pending physical-device testing.
 
@@ -39,7 +38,9 @@ The app opens a native desktop window built with [Rune](https://github.com/anoma
 | Pinch | Zoom |
 | Twist two fingers | Roll around the screen normal |
 
-Moving into toolbars, blurring the tab, hiding the page, losing the helper connection, or pausing navigation stops routing. The helper suppresses duplicate browser scroll/zoom only while the native app is ready and owns the active canvas. Motion settings preview immediately; **Save preferences** persists them. Closing the desktop window exits the app.
+Moving into toolbars, blurring the tab, hiding the page, losing the helper connection, or pausing navigation stops routing. The helper suppresses duplicate browser scroll/zoom only while the native app is ready and owns the active canvas. Motion settings preview immediately; **Save preferences** persists them.
+
+Closing settings keeps capture and navigation running in the system tray (macOS menu bar). Click the icon to reopen settings; its menu offers **Navigation enabled** and **Quit TrackPad CAD**. Opening the app again also brings settings forward. The window's **Quit** button exits completely. Pass `--background` to start directly in the tray. If no tray host is available, settings stay accessible and closing the window exits. GNOME needs a StatusNotifier/AppIndicator extension for background tray mode.
 
 ## Smoothness
 
@@ -96,9 +97,13 @@ cargo run -- ui-preview target/ui-advanced.png --page advanced --width 620 --hei
 
 Replay prints semantic motion frames without accessing input hardware or connecting to CAD. `--no-capture --config-dir PATH` opens an isolated desktop window with capture disabled. Add `--headless` to run only the bridge service for integration testing. The contact format is JSONL with `ms`, `contacts: [{id,x,y}]` in millimetres, and optional `shift`.
 
-`ui-preview` renders the actual Rune interface to PNG with temporary preferences and no capture or bridge service. `--tree` writes its element tree; `--page` selects `motion`, `roll`, `connection`, or `advanced`. UI tests drive the same Rune controls to verify live previews, saving, navigation toggles, and reset behavior. Rune and its required renderer, text, and windowing forks are pinned to the same revision in `Cargo.toml` and `Cargo.lock`.
+`ui-preview` renders the actual Rune interface to PNG with temporary preferences and no capture or bridge service. `--tree` writes its element tree; `--page` selects `motion`, `roll`, `connection`, or `advanced`. It is included in debug builds; use `--features ui-tooling` to include it in an optimized build. UI tests drive the same Rune controls to verify live previews, saving, navigation toggles, and reset behavior. Rune and its required renderer, text, and windowing forks are pinned to the same revision in `Cargo.toml` and `Cargo.lock`.
 
-The **Build Unix release packages** workflow builds and tests an existing release tag on Linux x64, macOS Apple Silicon, and macOS Intel. It bundles each executable with the browser helper and dependency notices, attaches the archives to that release, and updates checksums for all downloads. It can be started manually for an existing tag and runs when future releases are published.
+The **Build release packages** workflow builds and tests an existing release tag on Windows x64, Linux x64, and macOS Apple Silicon. Intel Mac packages are no longer built. It bundles each executable with the browser helper, app icon, and dependency notices, attaches the archives to that release, and updates checksums for all downloads. It can be started manually for an existing tag and runs when releases are published.
+
+CI caches Cargo downloads and compiled targets per platform and dependency graph. Normal checks compile only the development profile; optimized builds run in the release workflow. Production builds omit the unused studio widgets and opt-in UI tooling, and use parallel code generation without cross-crate LTO to reduce link time. The settings window uses Rune's CPU renderer, avoiding GPU/shader startup work and releasing window resources when closed.
+
+Editable icons live in `assets/icon.svg` and `assets/tray.svg`. Their PNG, ICO and ICNS exports are checked in, so Rust builds need no asset toolchain. To regenerate them after editing: `npm ci` then `npm run icons`. Node is only needed for regeneration and release packaging, not to run the desktop app. On Linux, the archive includes a desktop entry and PNG: install the executable on your PATH, the entry under `~/.local/share/applications/`, and the PNG under `~/.local/share/icons/hicolor/256x256/apps/` for launcher integration.
 
 | Module | Responsibility |
 | --- | --- |

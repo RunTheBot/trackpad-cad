@@ -1,6 +1,6 @@
 [package]
 name = "trackpad-cad"
-version = "2.0.0"
+version = "2.1.0"
 edition = "2024"
 description = "Native multitouch trackpad navigation for Onshape"
 publish = false
@@ -10,8 +10,8 @@ anyhow = "1"
 axum = { version = "0.8", features = ["ws"] }
 clap = { version = "4", features = ["derive"] }
 dirs = "6"
-rune = { git = "https://github.com/anomalyco/rune", rev = "720a619c8cc7696a5abbd9585b6724b2f1e2f3d6", default-features = false, features = ["accessibility", "embedded-fonts", "metal-backend", "png", "tooling", "wayland-csd-frame", "wayland-csd-title", "x11"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "720a619c8cc7696a5abbd9585b6724b2f1e2f3d6", default-features = false }
+rune = { git = "https://github.com/anomalyco/rune", rev = "720a619c8cc7696a5abbd9585b6724b2f1e2f3d6", default-features = false, features = ["accessibility", "embedded-fonts", "metal-backend", "png", "wayland-csd-frame", "wayland-csd-title", "x11"] }
+rune-kit = { package = "rune-kit-core", git = "https://github.com/anomalyco/rune", rev = "720a619c8cc7696a5abbd9585b6724b2f1e2f3d6", default-features = false }
 futures-util = "0.3"
 glam = "0.30"
 rand = "0.9"
@@ -22,6 +22,16 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
+[features]
+# Debug builds include Rune's preview tooling automatically.
+ui-tooling = ["rune/tooling"]
+
+[build-dependencies]
+winresource = "0.1.34"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "720a619c8cc7696a5abbd9585b6724b2f1e2f3d6", default-features = false, features = ["dbus"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Devices_HumanInterfaceDevice", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
@@ -29,7 +39,8 @@ windows-sys = { version = "0.59", features = ["Win32_Devices_HumanInterfaceDevic
 libc = "0.2"
 
 [profile.release]
-lto = "thin"
+lto = false
+codegen-units = 16
 strip = true
 
 [dev-dependencies]

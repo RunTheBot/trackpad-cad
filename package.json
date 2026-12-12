@@ -1,0 +1,7 @@
+{
+  "name": "trackpad-cad-assets",
+  "private": true,
+  "description": "Optional icon regeneration tools; not needed to build or run the Rust app",
+  "scripts": { "icons": "node scripts/build-icons.mjs" },
+  "devDependencies": { "@resvg/resvg-js": "2.6.2" }
+}

@@ -4,9 +4,9 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 
 const platforms = {
+  'windows-x64': { host: 'win32', target: 'x86_64-pc-windows-msvc' },
   'linux-x64': { host: 'linux', target: 'x86_64-unknown-linux-gnu' },
   'macos-arm64': { host: 'darwin', target: 'aarch64-apple-darwin', cpu: 0x0100000c },
-  'macos-x64': { host: 'darwin', target: 'x86_64-apple-darwin', cpu: 0x01000007 },
 };
 
 function run(command, args, options = {}) {
@@ -57,7 +57,12 @@ async function notices(metadata, destination) {
 }
 
 function verifyBinary(bytes, platform) {
-  if (platform.host === 'linux') {
+  if (platform.host === 'win32') {
+    const pe = bytes.readUInt32LE(0x3c);
+    if (bytes.toString('ascii', 0, 2) !== 'MZ' || bytes.readUInt32LE(pe) !== 0x4550 || bytes.readUInt16LE(pe + 4) !== 0x8664) {
+      throw new Error('Expected an x86-64 Windows PE executable.');
+    }
+  } else if (platform.host === 'linux') {
     if (!bytes.subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46])) || bytes.readUInt16LE(18) !== 62) {
       throw new Error('Expected an x86-64 Linux ELF executable.');
     }
@@ -76,8 +81,11 @@ async function pack(tag, name, target, metadataFile, output, docs) {
   const metadata = JSON.parse(await fs.readFile(metadataFile, 'utf8'));
   const pkg = metadata.packages.find(pkg => pkg.name === 'trackpad-cad');
   if (pkg?.version !== version) throw new Error('Release tag does not match Cargo package version.');
-  const binary = path.resolve('target', target, 'release/trackpad-cad');
+  const binary = path.resolve('target', target, `release/trackpad-cad${platform.host === 'win32' ? '.exe' : ''}`);
   verifyBinary(await fs.readFile(binary), platform);
+  // This waits for GUI-subsystem Windows executables too.
+  run(binary, ['--version']);
+  run(binary, ['replay', 'examples/roll.jsonl']);
   const base = `trackpad-cad-${tag}-${name}`;
   const out = path.resolve(output);
   const stage = path.join(out, base);
@@ -93,12 +101,14 @@ async function pack(tag, name, target, metadataFile, output, docs) {
     const app = path.join(stage, 'TrackPad CAD.app');
     const executable = path.join(app, 'Contents/MacOS/trackpad-cad');
     await copy(binary, executable);
+    await copy('assets/icon.icns', path.join(app, 'Contents/Resources/icon.icns'));
     await fs.chmod(executable, 0o755);
     await fs.writeFile(path.join(app, 'Contents/Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>trackpad-cad</string>
-<key>CFBundleIdentifier</key><string>app.trackpad-cad.desktop</string>
+<key>CFBundleIdentifier</key><string>app.trackpadcad.desktop</string>
+<key>CFBundleIconFile</key><string>icon.icns</string>
 <key>CFBundleName</key><string>TrackPad CAD</string>
 <key>CFBundleDisplayName</key><string>TrackPad CAD</string>
 <key>CFBundlePackageType</key><string>APPL</string>
@@ -109,10 +119,15 @@ async function pack(tag, name, target, metadataFile, output, docs) {
     run('codesign', ['--force', '--deep', '--sign', '-', app]);
     run('codesign', ['--verify', '--deep', '--strict', app]);
     run('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', stage, path.join(out, `${base}.zip`)]);
+  } else if (platform.host === 'win32') {
+    await copy(binary, path.join(stage, 'trackpad-cad.exe'));
+    run('tar', ['-a', '-cf', path.join(out, `${base}.zip`), '-C', out, base]);
   } else {
     const executable = path.join(stage, 'trackpad-cad');
     await copy(binary, executable);
     await fs.chmod(executable, 0o755);
+    await copy('assets/icon.png', path.join(stage, 'app.trackpadcad.desktop.png'));
+    await fs.writeFile(path.join(stage, 'app.trackpadcad.desktop.desktop'), `[Desktop Entry]\nType=Application\nName=TrackPad CAD\nComment=Native trackpad navigation for Onshape\nExec=trackpad-cad --background\nIcon=app.trackpadcad.desktop\nTerminal=false\nCategories=Graphics;Engineering;\n`);
     run('tar', ['-czf', path.join(out, `${base}.tar.gz`), '-C', out, base]);
   }
   console.log(`Packaged ${base} from ${sha}`);

@@ -6,3 +6,4 @@ pub mod navigation;
 pub mod protocol;
 pub mod server;
 pub mod smoothing;
+mod tray;

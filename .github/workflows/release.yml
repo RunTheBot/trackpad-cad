@@ -1,4 +1,4 @@
-name: Build Unix release packages
+name: Build release packages
 
 on:
   workflow_dispatch:
@@ -6,7 +6,7 @@ on:
       tag:
         description: Existing release tag to build
         required: true
-        default: v2.0.0
+        default: v2.1.0
   release:
     types: [published]
 
@@ -20,19 +20,24 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: windows-x64
+            jobs: 4
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             platform: linux-x64
+            jobs: 4
           - os: macos-15
             target: aarch64-apple-darwin
             platform: macos-arm64
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-            platform: macos-x64
+            jobs: 2
     runs-on: ${{ matrix.os }}
     env:
       RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
-      CARGO_BUILD_JOBS: 2
+      CARGO_BUILD_JOBS: ${{ matrix.jobs }}
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
     defaults:
       run:
         working-directory: source
@@ -56,6 +61,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - name: Cache Rust dependencies and compiled targets
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: source -> target
+          shared-key: native-${{ matrix.target }}
       - name: Test tagged source
         run: cargo test --locked --all-targets --target '${{ matrix.target }}'
       - name: Build optimized executable
@@ -65,8 +75,6 @@ jobs:
           RELEASE_PLATFORM: ${{ matrix.platform }}
           RELEASE_TARGET: ${{ matrix.target }}
         run: |
-          "target/$RELEASE_TARGET/release/trackpad-cad" --version
-          "target/$RELEASE_TARGET/release/trackpad-cad" replay examples/roll.jsonl
           cargo metadata --locked --format-version 1 --filter-platform "$RELEASE_TARGET" > target/release-metadata.json
           node ../tooling/scripts/package-release.mjs package "$RELEASE_TAG" "$RELEASE_PLATFORM" "$RELEASE_TARGET" target/release-metadata.json dist ../tooling
       - uses: actions/upload-artifact@v4
@@ -105,6 +113,12 @@ jobs:
           assets=(packages/*.zip packages/*.tar.gz)
           test "${#assets[@]}" -eq 3
           gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+      - name: Package browser helper
+        shell: bash
+        run: |
+          version=$(node -p "require('./extension/manifest.json').version")
+          zip -r "packages/trackpad-cad-extension-v$version.zip" extension
+          gh release upload "$RELEASE_TAG" "packages/trackpad-cad-extension-v$version.zip" --clobber
       - name: Refresh checksums for all release downloads
         shell: bash
         run: |

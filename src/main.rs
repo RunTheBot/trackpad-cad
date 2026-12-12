@@ -19,6 +19,9 @@ struct Args {
     device: Option<String>,
     #[arg(long)]
     headless: bool,
+    /// Start in the system tray; opening the app again shows settings.
+    #[arg(long, conflicts_with = "headless")]
+    background: bool,
     /// Run without reading any input device (useful for verification).
     #[arg(long)]
     no_capture: bool,
@@ -28,6 +31,7 @@ enum Command {
     /// Replay JSONL contact samples without opening input devices or sending camera motion.
     Replay { file: PathBuf },
     /// Render a Rune UI preview using temporary preferences, without capture or a server.
+    #[cfg(any(debug_assertions, feature = "ui-tooling"))]
     UiPreview {
         output: PathBuf,
         #[arg(long)]
@@ -48,6 +52,7 @@ fn main() -> Result<()> {
         )
         .init();
     let args = Args::parse();
+    #[cfg(any(debug_assertions, feature = "ui-tooling"))]
     if let Some(Command::UiPreview {
         output,
         tree,
@@ -87,6 +92,10 @@ fn main() -> Result<()> {
         }
         return Ok(());
     }
+    // Claim before starting capture or binding the bridge. A second launch reopens settings.
+    if !args.headless && !rune::single_instance("app.trackpadcad.desktop") {
+        return Ok(());
+    }
     let directory = args.config_dir.unwrap_or(config::default_directory()?);
     let legacy = dirs::data_local_dir().map(|p| p.join("TrackPad CAD/runtime/TrackPad CAD.json"));
     let mut store = Store::open(&directory, legacy.as_deref())?;
@@ -108,7 +117,7 @@ fn main() -> Result<()> {
             *service_app.service_error.lock().unwrap() = Some(format!("{error:#}"));
         }
     });
-    let result = trackpad_cad::desktop::run(app.clone());
+    let result = trackpad_cad::desktop::run(app.clone(), args.background);
     app.shutdown();
     runtime.shutdown_timeout(std::time::Duration::from_secs(2));
     result

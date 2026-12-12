@@ -1,0 +1,39 @@
+// Generated assets are checked in so Cargo and CI never need Node dependencies.
+import { Resvg } from '@resvg/resvg-js';
+import { readFile, writeFile } from 'node:fs/promises';
+const root = new URL('../assets/', import.meta.url);
+const svg = await readFile(new URL('icon.svg', root));
+const tray = await readFile(new URL('tray.svg', root));
+const render = (source, size) => new Resvg(source, {
+  fitTo: { mode: 'width', value: size }, font: { loadSystemFonts: false },
+}).render().asPng();
+await writeFile(new URL('icon.png', root), render(svg, 256));
+await writeFile(new URL('tray.png', root), render(tray, 44));
+const sizes = [16, 24, 32, 48, 64, 128, 256];
+const images = sizes.map(size => render(svg, size));
+const header = Buffer.alloc(6 + sizes.length * 16);
+header.writeUInt16LE(1, 2);
+header.writeUInt16LE(sizes.length, 4);
+let offset = header.length;
+sizes.forEach((size, i) => {
+  const pos = 6 + i * 16;
+  header[pos] = header[pos + 1] = size === 256 ? 0 : size;
+  header.writeUInt16LE(1, pos + 4);
+  header.writeUInt16LE(32, pos + 6);
+  header.writeUInt32LE(images[i].length, pos + 8);
+  header.writeUInt32LE(offset, pos + 12);
+  offset += images[i].length;
+});
+await writeFile(new URL('icon.ico', root), Buffer.concat([header, ...images]));
+const entries = [[16, 'icp4'], [32, 'icp5'], [64, 'icp6'], [128, 'ic07'], [256, 'ic08'], [512, 'ic09'], [1024, 'ic10']].map(([size, type]) => {
+  const png = render(svg, size);
+  const head = Buffer.alloc(8);
+  head.write(type);
+  head.writeUInt32BE(png.length + 8, 4);
+  return Buffer.concat([head, png]);
+});
+const icns = Buffer.alloc(8);
+icns.write('icns');
+icns.writeUInt32BE(8 + entries.reduce((sum, entry) => sum + entry.length, 0), 4);
+await writeFile(new URL('icon.icns', root), Buffer.concat([icns, ...entries]));
+console.log('Generated PNG, Windows ICO, macOS ICNS and template tray icon.');

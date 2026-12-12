@@ -1,5 +1,7 @@
 use crate::{config::Settings, server::App};
-use rune::{AppSpec, ColorScheme, Cx, El, ScrollSpec, TextEdit, TextStyle, Tx, col, row, text};
+use rune::{
+    AppSpec, ColorScheme, CpuFirst, Cx, El, ScrollSpec, TextEdit, TextStyle, Tx, col, row, text,
+};
 use rune_kit::{Button, ButtonVariant, Kit, Slider, Switch, TextInput};
 use std::{
     sync::{Arc, atomic::Ordering},
@@ -41,6 +43,7 @@ impl Status {
     }
 }
 struct Desktop {
+    tray: crate::tray::TraySlot,
     app: Arc<App>,
     settings: Settings,
     toggle_key: TextEdit,
@@ -57,6 +60,7 @@ impl Desktop {
     fn new(app: Arc<App>) -> Self {
         let settings = app.settings.read().unwrap().clone();
         Self {
+            tray: Arc::new(std::sync::Mutex::new(None)),
             toggle_key: TextEdit::new(&settings.toggle_key),
             linux_device: TextEdit::new(&settings.linux_device),
             status: Status::read(&app),
@@ -575,6 +579,13 @@ fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
                                 .on_press(|s: &mut Desktop| s.reset_motion())
                                 .build(&k)
                                 .key("reset-motion"),
+                        )
+                        .child(
+                            Button::new("Quit")
+                                .variant(ButtonVariant::Ghost)
+                                .on_press(|_: &mut Desktop, tx: &mut Tx| tx.quit())
+                                .build(&k)
+                                .key("quit-app"),
                         ),
                 ),
         )
@@ -605,16 +616,44 @@ fn spec(size: (f32, f32)) -> AppSpec<Desktop> {
         )
     }
 }
-pub fn run(app: Arc<App>) -> anyhow::Result<()> {
-    rune::set_app_id("app.trackpad-cad.desktop");
-    rune::App::new(spec((740., 860.)))
+pub fn run(app: Arc<App>, background: bool) -> anyhow::Result<()> {
+    rune::set_app_id(crate::tray::APP_ID);
+    rune::set_app_icon(include_bytes!("../assets/icon.png").to_vec())
+        .map_err(anyhow::Error::msg)?;
+    let desktop = rune::App::new(spec((740., 860.)))
         .color_scheme(ColorScheme::Dark)
+        // These settings controls need no GPU effects. Avoid device/shader startup work.
+        .cpu_first(CpuFirst::Only)
         .args(Vec::<String>::new())
-        .init(move || Desktop::new(app))
+        .keep_running()
+        .release_gpu_when_closed()
+        .on_close(|s: &mut Desktop, tx| {
+            if !crate::tray::host_shown(&s.tray) {
+                tx.quit();
+            }
+        });
+    let tray = crate::tray::install(app.clone(), desktop.handle());
+    let desktop = if background && crate::tray::host_shown(&tray) {
+        desktop.windowless()
+    } else {
+        desktop
+    };
+    let state_tray = tray.clone();
+    let result = desktop
+        .init(move || {
+            let mut state = Desktop::new(app);
+            state.tray = state_tray;
+            state
+        })
         .try_run()
-        .map_err(anyhow::Error::msg)
+        .map_err(anyhow::Error::msg);
+    // Break the callback's Arc cycle and remove the native tray icon before returning.
+    let native_tray = tray.lock().unwrap().take();
+    drop(native_tray);
+    result
 }
 /// Render the desktop UI without starting capture or the loopback service.
+#[cfg(any(debug_assertions, feature = "ui-tooling"))]
 pub fn preview(app: Arc<App>, args: Vec<String>, size: (f32, f32)) -> anyhow::Result<()> {
     rune::App::new(spec(size))
         .color_scheme(ColorScheme::Dark)
