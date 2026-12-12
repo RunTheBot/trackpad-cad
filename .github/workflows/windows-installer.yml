@@ -1,0 +1,54 @@
+name: Add Windows installer to existing release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release with a verified Windows ZIP
+        required: true
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build NSIS installer from checksum-verified release ZIP
+        shell: pwsh
+        run: node scripts/installer-from-release.mjs $env:RELEASE_TAG .tools/installer-release
+      - name: Verify install, upgrade and uninstall
+        env:
+          NSIS_TEST_PAYLOAD: ${{ github.workspace }}/.tools/installer-release/payload/trackpad-cad-${{ inputs.tag }}-windows-x64
+        run: node --test tests/windows-installer.test.mjs
+      - name: Attach installer and update all checksums
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release upload $env:RELEASE_TAG ".tools/installer-release/output/trackpad-cad-$env:RELEASE_TAG-windows-x64-setup.exe" --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release download $env:RELEASE_TAG --pattern '*.zip' --pattern '*.tar.gz' --pattern '*.exe' --dir .tools/release-downloads
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/package-release.mjs checksums .tools/release-downloads .tools/SHA256SUMS.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release upload $env:RELEASE_TAG .tools/SHA256SUMS.txt --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: .tools/installer-release/output/*-setup.exe
+          if-no-files-found: error

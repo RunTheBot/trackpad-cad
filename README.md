@@ -10,11 +10,14 @@ Download the package for your computer from [Releases](https://github.com/RunThe
 
 | Platform | Package | Launch after extracting | Testing status |
 | --- | --- | --- | --- |
-| Windows x64 | `windows-x64.zip` | `trackpad-cad.exe` | Automated tests passed |
+| Windows x64 installer | `windows-x64-setup.exe` | Run setup | Automated tests passed |
+| Windows x64 portable | `windows-x64.zip` | `trackpad-cad.exe` | Automated tests passed |
 | Linux x64 | `linux-x64.tar.gz` | `./trackpad-cad` | **UX is Awful, Manual device selection required 2.1.0 Untested** |
 | macOS Apple Silicon | `macos-arm64.zip` | `TrackPad CAD.app` | **2.0.0 Tested 2.1.0 Untested** |
 
 Each archive includes the browser helper in `extension`. macOS packages are ad-hoc signed and are not Apple-notarized. Linux packages are built on Ubuntu 22.04; a desktop with the required Wayland/X11 runtime libraries and read access to the touchpad is needed. Native capture on Linux and macOS remains experimental pending physical-device testing.
+
+The Windows installer uses open-source [NSIS](https://nsis.sourceforge.io/License). It installs for your Windows account without admin rights, adds Start-menu shortcuts and an entry in Installed apps, and offers optional desktop and login-startup shortcuts. Quit the tray app before upgrading. Upgrades and uninstall preserve saved preferences. The browser helper is installed under `%LOCALAPPDATA%\Programs\TrackPad CAD\extension` by default; load it as an unpacked Chromium extension. The portable ZIP remains available.
 
 To build from source:
 

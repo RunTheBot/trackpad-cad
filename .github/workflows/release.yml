@@ -137,12 +137,21 @@ jobs:
         run: |
           cargo metadata --locked --format-version 1 --filter-platform "$RELEASE_TARGET" > target/release-metadata.json
           node ../tooling/scripts/package-release.mjs package "$RELEASE_TAG" "$RELEASE_PLATFORM" "$RELEASE_TARGET" target/release-metadata.json dist .
+      - name: Build open-source NSIS installer
+        if: runner.os == 'Windows'
+        run: node ../tooling/scripts/build-windows-installer.mjs "$RELEASE_TAG" "dist/trackpad-cad-$RELEASE_TAG-windows-x64" dist
+      - name: Verify Windows install, upgrade and uninstall
+        if: runner.os == 'Windows'
+        env:
+          NSIS_TEST_PAYLOAD: ${{ github.workspace }}/source/dist/trackpad-cad-${{ env.RELEASE_TAG }}-windows-x64
+        run: node --test ../tooling/tests/windows-installer.test.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.platform }}
           path: |
             source/dist/*.zip
             source/dist/*.tar.gz
+            source/dist/*-setup.exe
           if-no-files-found: error
 
   publish:
@@ -192,6 +201,11 @@ jobs:
           shopt -s nullglob
           assets=(packages/*.zip packages/*.tar.gz)
           test "${#assets[@]}" -eq 3
+          installer="packages/trackpad-cad-$RELEASE_TAG-windows-x64-setup.exe"
+          if [[ ! -f "$installer" ]]; then
+            gh release download "$RELEASE_TAG" --pattern "$(basename "$installer")" --dir packages
+          fi
+          test -f "$installer"
           version=$(node -p "require('./source/extension/manifest.json').version")
           (cd source/extension && zip -r "../../packages/trackpad-cad-extension-v$version.zip" .)
       - name: Create draft if release does not exist
@@ -211,13 +225,13 @@ jobs:
         shell: bash
         run: |
           shopt -s nullglob
-          assets=(packages/*.zip packages/*.tar.gz)
-          test "${#assets[@]}" -eq 4
+          assets=(packages/*.zip packages/*.tar.gz packages/*-setup.exe)
+          test "${#assets[@]}" -eq 5
           gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
       - name: Refresh checksums for all release downloads
         shell: bash
         run: |
-          gh release download "$RELEASE_TAG" --pattern '*.zip' --pattern '*.tar.gz' --dir downloaded
+          gh release download "$RELEASE_TAG" --pattern '*.zip' --pattern '*.tar.gz' --pattern '*.exe' --dir downloaded
           node tooling/scripts/package-release.mjs checksums downloaded SHA256SUMS.txt
           gh release upload "$RELEASE_TAG" SHA256SUMS.txt --clobber
       - name: Publish complete release

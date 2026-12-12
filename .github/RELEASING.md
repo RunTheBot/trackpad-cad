@@ -16,7 +16,9 @@ request checks at any other time.
    compile a second development/test profile; full Rust checks belong to the
    version-tag check workflow.
 4. After all builds succeed, it creates a draft release, uploads the desktop
-   archives and browser-helper ZIP, and updates checksums for every release archive.
+   archives, Windows NSIS setup EXE, and browser-helper ZIP, and updates checksums
+   for every download. Windows installs, upgrades and uninstall are smoke-tested
+   using isolated test-only registry keys and shortcuts.
 5. Only after those steps succeed does it publish the release. Tags with a
    prerelease suffix, such as `v2.1.1-rc.1`, create prereleases.
 
@@ -48,3 +50,23 @@ overlap. A failed build uploads nothing to the release. A failed upload leaves a
 new release as a draft; rerun the failed jobs to finish it. Publishing or editing a
 release in the GitHub UI does not start builds; pushing a version tag or manually
 dispatching the workflow does.
+
+## Windows installer without a Rust rebuild
+
+Run **Add Windows installer to existing release**, entering a tag such as
+`v2.1.0`. It checks the published Windows ZIP against its SHA-256 and verifies
+`VERSION.txt` against the tag commit, then uses the pinned open-source NSIS
+compiler to build setup. It tests install/upgrade/uninstall, attaches the EXE,
+and refreshes checksums. No Rust compiler or Unix build is involved.
+
+For a local build from an already staged Windows package:
+
+```sh
+node scripts/build-windows-installer.mjs v2.1.0 dist/trackpad-cad-v2.1.0-windows-x64 dist
+```
+
+The compiler is downloaded into `.tools/nsis` and verified against a pinned
+SHA-256. `NSIS_MAKENSIS` can instead point to a locally installed open-source
+NSIS compiler. Installers run per user, use Modern UI, register an uninstaller,
+and offer optional desktop and login-startup shortcuts. Uninstall removes only
+the installed manifest's files, leaving preferences and unrelated files intact.

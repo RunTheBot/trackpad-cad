@@ -12,3 +12,4 @@
 *.zip binary
 *.mjs text eol=lf
 *.svg text eol=lf
+*.nsi text eol=lf
