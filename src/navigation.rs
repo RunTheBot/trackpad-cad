@@ -10,6 +10,13 @@ pub struct View {
     pub perspective: bool,
 }
 impl View {
+    pub fn pivot_position(&self) -> [f64; 3] {
+        [
+            (self.model[0] + self.model[3]) / 2.,
+            (self.model[1] + self.model[4]) / 2.,
+            (self.model[2] + self.model[5]) / 2.,
+        ]
+    }
     pub fn apply(&self, m: Motion, s: &Settings) -> Result<([f64; 16], [f64; 6])> {
         ensure!(
             self.affine
@@ -27,11 +34,7 @@ impl View {
             "Invalid camera orientation."
         );
         let rotation = DMat3::from_quat(q.normalize());
-        let pivot = DVec3::new(
-            (self.model[0] + self.model[3]) / 2.,
-            (self.model[1] + self.model[4]) / 2.,
-            (self.model[2] + self.model[5]) / 2.,
-        );
+        let pivot = DVec3::from_array(self.pivot_position());
         let direction = if s.invert_orbit { -1. } else { 1. };
         // Amplify the recognized physical angle independently of overall/orbit speed.
         let delta = DQuat::from_rotation_z(m.roll * s.roll_speed)

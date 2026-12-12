@@ -431,11 +431,15 @@ async fn driver_connection(app: Arc<App>, tab: String, socket: WebSocket) {
             _=watchdog.tick()=>{let mut outgoing=synchronize_source(&app,&tab,&mut protocol);outgoing.extend(protocol.expire());outgoing}
         };
         let prepared_generation = protocol.source_generation();
+        // Cleanup may need its own transaction to redraw a hidden pivot. Permit
+        // that begin only in a batch containing exclusively teardown messages.
+        let cleanup_batch = outgoing.iter().all(|message| {
+            message[0] != 8 || navigation_release(message) || transaction_begin(message)
+        });
         for message in outgoing {
             let navigation_request = message[0] == 8;
-            let release = navigation_request
-                && ((message[2][4] == "motion" && message[2][5] == false)
-                    || (message[2][4] == "transaction" && message[2][5] == 0));
+            let release =
+                navigation_release(&message) || (cleanup_batch && transaction_begin(&message));
             if navigation_request
                 && !release
                 && (!app.allowed(&tab)
@@ -456,6 +460,15 @@ async fn driver_connection(app: Arc<App>, tab: String, socket: WebSocket) {
             }
         }
     }
+}
+fn navigation_release(message: &Value) -> bool {
+    message[0] == 8
+        && ((message[2][4] == "motion" && message[2][5] == false)
+            || (message[2][4] == "pivot.visible" && message[2][5] == false)
+            || (message[2][4] == "transaction" && message[2][5] == 0))
+}
+fn transaction_begin(message: &Value) -> bool {
+    message[0] == 8 && message[2][4] == "transaction" && message[2][5] == 1
 }
 fn synchronize_source(app: &App, tab: &str, protocol: &mut Protocol) -> Vec<Value> {
     protocol.synchronize_source(

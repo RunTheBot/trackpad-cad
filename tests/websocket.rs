@@ -40,6 +40,17 @@ async fn send(socket: &mut Socket, value: Value) {
         .await
         .unwrap();
 }
+fn camera_read(property: &str) -> Value {
+    match property {
+        "model.extents" => json!([-1., -1., -1., 1., 1., 1.]),
+        "view.perspective" => json!(false),
+        "view.affine" => json!([
+            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 10., 1.
+        ]),
+        "view.extents" => json!([-2., -2., -2., 2., 2., 2.]),
+        _ => panic!("Unexpected read {property}"),
+    }
+}
 
 #[tokio::test]
 async fn native_roll_reaches_camera_and_canvas_loss_stops_it() {
@@ -97,6 +108,7 @@ async fn native_roll_reaches_camera_and_canvas_loss_stops_it() {
         })
         .unwrap();
     let mut observed = false;
+    let mut marker_visible = false;
     loop {
         let request = receive(&mut socket).await;
         let call = &request[2];
@@ -104,17 +116,18 @@ async fn native_roll_reaches_camera_and_canvas_loss_stops_it() {
         let property = call[4].as_str().unwrap();
         let read = call[2] == "self:read";
         let result = if read {
-            match property {
-                "model.extents" => json!([-1., -1., -1., 1., 1., 1.]),
-                "view.perspective" => json!(false),
-                "view.affine" => json!([
-                    1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 10., 1.
-                ]),
-                "view.extents" => json!([-2., -2., -2., 2., 2., 2.]),
-                _ => panic!("Unexpected read {property}"),
-            }
+            camera_read(property)
         } else {
+            if property == "pivot.position" {
+                assert_eq!(call[5], json!([0., 0., 0.]));
+            } else if property == "pivot.visible" {
+                marker_visible = call[5].as_bool().unwrap();
+            }
             if property == "view.affine" {
+                assert!(
+                    marker_visible,
+                    "Orbit marker must be shown before the camera frame"
+                );
                 assert!(!observed, "Queued motion was replayed after finger release");
                 observed = true;
                 assert!(call[5][1].as_f64().unwrap() > 0.1);
@@ -153,6 +166,43 @@ async fn native_roll_reaches_camera_and_canvas_loss_stops_it() {
         }
     }
     assert!(observed);
+    assert!(!marker_visible, "Finger release must hide the orbit marker");
+    // Begin another orbit and let its frame commit before losing canvas focus.
+    // This exercises a fresh cleanup transaction, not only closing an open frame.
+    app.control.contacts_down.store(true, Ordering::Release);
+    let resumed = app.control.generation.fetch_add(1, Ordering::AcqRel) + 1;
+    app.motions
+        .send(Motion {
+            generation: resumed,
+            roll: 0.1,
+            ..Motion::default()
+        })
+        .unwrap();
+    loop {
+        let request = receive(&mut socket).await;
+        let call = &request[2];
+        let read = call[2] == "self:read";
+        let property = call[4].as_str().unwrap();
+        let result = if read {
+            camera_read(property)
+        } else {
+            Value::Null
+        };
+        if property == "pivot.visible" {
+            marker_visible = call[5].as_bool().unwrap();
+        }
+        send(&mut socket, json!([3, call[1], result])).await;
+        if !read && property == "transaction" && call[5] == 0 {
+            break;
+        }
+    }
+    assert!(marker_visible);
+    send(
+        &mut socket,
+        json!([2,"committed","wss://127.51.68.120/3dconnexion#update",{"focus":true}]),
+    )
+    .await;
+    assert_eq!(receive(&mut socket).await[1], "committed");
     send(&mut page,json!({"active":false,"sdk":true,"shift":false,"url":"https://cad.onshape.com/documents/test"})).await;
     tokio::time::timeout(Duration::from_secs(1), async {
         while app.allowed(tab) {
@@ -161,6 +211,30 @@ async fn native_roll_reaches_camera_and_canvas_loss_stops_it() {
     })
     .await
     .unwrap();
+    let mut cleanup = Vec::new();
+    loop {
+        let request = receive(&mut socket).await;
+        let call = &request[2];
+        cleanup.push((call[4].as_str().unwrap().to_owned(), call[5].clone()));
+        if call[4] == "pivot.visible" {
+            marker_visible = call[5].as_bool().unwrap();
+        }
+        let ended = call[4] == "motion" && call[5] == false;
+        send(&mut socket, json!([3, call[1], null])).await;
+        if ended {
+            break;
+        }
+    }
+    assert_eq!(
+        cleanup,
+        vec![
+            ("transaction".into(), json!(1)),
+            ("pivot.visible".into(), json!(false)),
+            ("transaction".into(), json!(0)),
+            ("motion".into(), json!(false)),
+        ]
+    );
+    assert!(!marker_visible);
     app.motions
         .send(Motion {
             generation,
@@ -177,6 +251,7 @@ async fn native_roll_reaches_camera_and_canvas_loss_stops_it() {
         assert!(
             (value[2][4] == "motion" && value[2][5] == false)
                 || (value[2][4] == "transaction" && value[2][5] == 0)
+                || (value[2][4] == "pivot.visible" && value[2][5] == false)
         );
     }
     page.close(None).await.unwrap();

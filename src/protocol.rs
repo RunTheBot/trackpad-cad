@@ -38,6 +38,7 @@ pub struct Protocol {
     queued_at: Option<Instant>,
     cached: Option<View>,
     navigating: bool,
+    pivot_visible: bool,
     last_input: Option<Instant>,
     current_settings: Settings,
     source_generation: u64,
@@ -85,7 +86,21 @@ impl Protocol {
         self.queued = Motion::default();
         self.queued_at = None;
         let mut outgoing = Vec::new();
-        if std::mem::take(&mut self.transaction_open) {
+        let transaction_open = std::mem::take(&mut self.transaction_open);
+        // A queued hide may have been interrupted by the transport's focus gate.
+        // Clear the widget whenever navigation ends, including that partial-send case.
+        let hide_pivot = (std::mem::take(&mut self.pivot_visible) || navigating) && self.stage == 2;
+        if transaction_open {
+            outgoing.push(self.rpc("self:update", "transaction", Some(json!(0))).1);
+        }
+        if hide_pivot {
+            // Close any partially sent camera frame first, then use a complete
+            // cleanup frame even when its original begin was blocked by focus loss.
+            outgoing.push(self.rpc("self:update", "transaction", Some(json!(1))).1);
+            outgoing.push(
+                self.rpc("self:update", "pivot.visible", Some(json!(false)))
+                    .1,
+            );
             outgoing.push(self.rpc("self:update", "transaction", Some(json!(0))).1);
         }
         if navigating && self.stage == 2 {
@@ -192,6 +207,30 @@ impl Protocol {
         }
         self.transaction_open = true;
         outgoing.push(self.rpc("self:update", "transaction", Some(json!(1))).1);
+        let rotating =
+            chain.motion.orbit_x != 0. || chain.motion.orbit_y != 0. || chain.motion.roll != 0.;
+        if rotating && !self.pivot_visible {
+            // These SDK callbacks draw Onshape's native marker at our actual orbit center.
+            // Batch them with the camera; never wait for a separate marker ACK.
+            outgoing.push(
+                self.rpc(
+                    "self:update",
+                    "pivot.position",
+                    Some(json!(chain.view.pivot_position())),
+                )
+                .1,
+            );
+            outgoing.push(
+                self.rpc("self:update", "pivot.visible", Some(json!(true)))
+                    .1,
+            );
+        } else if !rotating && self.pivot_visible {
+            outgoing.push(
+                self.rpc("self:update", "pivot.visible", Some(json!(false)))
+                    .1,
+            );
+        }
+        self.pivot_visible = rotating;
         if !chain.view.perspective && chain.motion.zoom != 0. {
             outgoing.push(
                 self.rpc(
@@ -412,6 +451,8 @@ mod tests {
         starts: usize,
         stops: usize,
         reads: usize,
+        pivot_position: Option<[f64; 3]>,
+        pivot_visible: bool,
     }
     impl Default for Client {
         fn default() -> Self {
@@ -431,6 +472,8 @@ mod tests {
                 starts: 0,
                 stops: 0,
                 reads: 0,
+                pivot_position: None,
+                pivot_visible: false,
             }
         }
     }
@@ -480,6 +523,14 @@ mod tests {
                         assert!(self.transaction, "projection write outside a frame");
                         self.pending_extents = Some(array(&c[5]).unwrap());
                     }
+                    "pivot.position" => {
+                        assert!(self.transaction, "pivot write outside a frame");
+                        self.pivot_position = Some(array(&c[5]).unwrap());
+                    }
+                    "pivot.visible" => {
+                        assert!(self.transaction, "pivot visibility outside a frame");
+                        self.pivot_visible = c[5].as_bool().unwrap();
+                    }
                     _ => panic!("Unknown write {property}"),
                 }
                 Value::Null
@@ -508,6 +559,7 @@ mod tests {
             let events = p.motion(roll(0.1));
             deliver(&mut p, &mut client, events);
             assert!(client.moving);
+            assert!(client.pivot_visible);
             assert_eq!(client.stops, 0);
         }
         assert_eq!(client.rendered, 3);
@@ -519,6 +571,7 @@ mod tests {
         let end = p.expire();
         deliver(&mut p, &mut client, end);
         assert!(!client.moving);
+        assert!(!client.pivot_visible);
         assert_eq!(client.rendered, 3);
         assert_eq!(client.stops, 1);
     }
@@ -584,11 +637,19 @@ mod tests {
         client.answer(&pending[0]);
         client.answer(&pending[1]);
         let release = p.synchronize_source(2, false);
-        assert_eq!(release.len(), 2);
-        assert_eq!(release[0][2][4], "transaction");
-        assert_eq!(release[0][2][5], 0);
-        assert_eq!(release[1][2][4], "motion");
-        assert_eq!(release[1][2][5], false);
+        assert_eq!(
+            release
+                .iter()
+                .map(|event| (event[2][4].clone(), event[2][5].clone()))
+                .collect::<Vec<_>>(),
+            vec![
+                (json!("transaction"), json!(0)),
+                (json!("transaction"), json!(1)),
+                (json!("pivot.visible"), json!(false)),
+                (json!("transaction"), json!(0)),
+                (json!("motion"), json!(false)),
+            ]
+        );
         for event in release {
             let ack = client.answer(&event);
             assert!(
@@ -608,6 +669,7 @@ mod tests {
         assert!(p.expire().is_empty());
         assert!(!client.transaction);
         assert!(!client.moving);
+        assert!(!client.pivot_visible);
         p.synchronize_source(3, true);
         assert_eq!(p.motion(roll(0.01))[0][2][4], "model.extents");
     }
@@ -628,6 +690,55 @@ mod tests {
             .atan2(affine[0].as_f64().unwrap());
         assert!((angle - 0.9).abs() < 1e-10);
         assert!(p.queued.is_zero());
+    }
+    #[test]
+    fn marker_matches_off_center_orbit_and_hides_for_pan_focus_loss_and_release() {
+        let mut p = connected();
+        let mut client = Client::default();
+        client.view.model = [10., -8., 2., 16., 4., 10.];
+        let orbit = Motion {
+            orbit_y: 0.1,
+            ..Motion::default()
+        };
+        let first = p.motion(orbit);
+        deliver(&mut p, &mut client, first);
+        assert_eq!(client.pivot_position, Some([13., -2., 6.]));
+        assert!(client.pivot_visible);
+        assert_eq!(
+            client.rendered, 1,
+            "marker must not delay the first camera frame"
+        );
+        let pan = p.motion(Motion {
+            pan_x: 0.2,
+            ..Motion::default()
+        });
+        deliver(&mut p, &mut client, pan);
+        assert!(!client.pivot_visible);
+        let next = p.motion(orbit);
+        deliver(&mut p, &mut client, next);
+        assert!(client.pivot_visible);
+        // A focus change can block a queued pan before any of its writes reach
+        // Onshape. Its planned hide still has to clear the already-visible dot.
+        let before = client.view.affine;
+        let blocked = p.motion(Motion {
+            pan_x: 1.,
+            ..Motion::default()
+        });
+        assert!(!blocked.is_empty());
+        let lost = p
+            .message(
+                &json!([2,"focus","wss://127.51.68.120/3dconnexion#update",{"focus":false}]),
+                &Settings::default(),
+                false,
+            )
+            .unwrap();
+        for event in lost.into_iter().filter(|event| event[0] == 8) {
+            client.answer(&event);
+        }
+        assert!(!client.pivot_visible);
+        assert!(!client.moving);
+        assert!(!client.transaction);
+        assert_eq!(client.view.affine, before);
     }
     #[test]
     fn focus_loss_cancels_navigation_and_malformed_messages_do_not_panic() {
