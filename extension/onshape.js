@@ -36,6 +36,7 @@
   };
   const active = () => document.visibilityState === 'visible' && document.hasFocus() && hovered !== null && hovered === canvas();
   const announce = (force = false) => {
+    for (const driver of drivers) driver.setMarkerActive(controls.showOrbitPoint !== false && controls.enabled && controls.captureReady && active() && sdkSockets.has(driver));
     const message = JSON.stringify({ active: active(), sdk: sdkSockets.size > 0, shift, url: location.href });
     if (page?.readyState !== NativeWebSocket.OPEN || (!force && message === lastState)) return;
     lastState = message; page.send(message);
@@ -68,11 +69,13 @@
         const state = JSON.parse(event.data);
         if (state.kind !== 'settings' || typeof state.enabled !== 'boolean' || typeof state.captureReady !== 'boolean' || typeof state.toggleKey !== 'string') return;
         controls = state;
+        announce();
       } catch {}
     });
     socket.addEventListener('close', () => {
       if (page !== socket) return;
       page = null; controls.enabled = false; controls.captureReady = false;
+      announce();
       if (!suspended) { retry = setTimeout(() => { retry = 0; connect(); }, delay); delay = Math.min(delay * 2, 10000); }
     });
     socket.addEventListener('error', () => socket.close());

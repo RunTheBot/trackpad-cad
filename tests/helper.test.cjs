@@ -4,21 +4,23 @@ const vm=require('node:vm');
 const fs=require('node:fs');
 const {webcrypto}=require('node:crypto');
 function harness(platform='Linux x86_64'){
-  const sockets=[],fetches=[],requests=[],observers=[],timers=[];
-  const listeners=()=>{const all=new Map();return {addEventListener(name,fn){if(!all.has(name))all.set(name,[]);all.get(name).push(fn);},emit(name,event={}){for(const fn of all.get(name)||[])fn(event);}};};
+  const sockets=[],fetches=[],requests=[],observers=[],timers=[],elements=[];
+  const listeners=()=>{const all=new Map();return {addEventListener(name,fn){if(!all.has(name))all.set(name,[]);all.get(name).push(fn);},removeEventListener(name,fn){all.set(name,(all.get(name)||[]).filter(f=>f!==fn));},emit(name,event={}){for(const fn of all.get(name)||[])fn(event);}};};
   class Socket{
     static CONNECTING=0;static OPEN=1;static CLOSING=2;static CLOSED=3;
     constructor(url,protocols){Object.assign(this,listeners());this.url=String(url);this.protocols=protocols;this.readyState=0;this.sent=[];sockets.push(this);}
     send(value){this.sent.push(value);}open(){this.readyState=1;this.emit('open');}close(){this.readyState=3;this.emit('close');}
   }
   class Xhr{open(...args){requests.push(args);}}
-  let current={isConnected:true,matches:()=>true},under=current,focused=true;
-  const document={...listeners(),visibilityState:'visible',hasFocus:()=>focused,querySelector:()=>current,elementFromPoint:()=>under};
+  const canvas=()=>({isConnected:true,matches:()=>true,getBoundingClientRect:()=>({left:100,top:50,width:800,height:600})});
+  let current=canvas(),under=current,focused=true;
+  const document={...listeners(),visibilityState:'visible',hasFocus:()=>focused,querySelector:()=>current,elementFromPoint:()=>under,
+    documentElement:{appendChild(element){elements.push(element);}},createElement(){return {style:{},setAttribute(){},remove(){this.removed=true;}};}};
   const context={...listeners(),document,navigator:{platform},location:{href:'https://cad.onshape.com/documents/example'},crypto:webcrypto,WebSocket:Socket,XMLHttpRequest:Xhr,URL,Request,EventTarget,Event,MessageEvent,DOMException,CloseEvent:class extends Event{constructor(name,options){super(name);Object.assign(this,options);}},
     fetch:(...args)=>{fetches.push(args);return Promise.resolve({ok:true});},MutationObserver:class{constructor(fn){observers.push(fn);}observe(){}},
-    setTimeout:fn=>{timers.push(fn);return timers.length;},clearTimeout(){},requestAnimationFrame:fn=>{timers.push(fn);return timers.length;}};
-  context.window=context;vm.createContext(context);for(const file of ['driver-socket.js','onshape.js'])vm.runInContext(fs.readFileSync('extension/'+file,'utf8'),context);
-  return {context,document,sockets,requests,fetches,timers,setUnder(value){under=value;},setFocus(value){focused=value;},replaceCanvas(){current.isConnected=false;current={isConnected:true,matches:()=>true};under=current;for(const fn of observers)fn();for(const fn of timers.splice(0))fn();},
+    setTimeout:fn=>{timers.push(fn);return timers.length;},clearTimeout(){},cancelAnimationFrame(){},requestAnimationFrame:fn=>{timers.push(fn);return timers.length;}};
+  context.window=context;vm.createContext(context);for(const file of ['pivot-marker.js','driver-socket.js','onshape.js'])vm.runInContext(fs.readFileSync('extension/'+file,'utf8'),context);
+  return {context,document,sockets,requests,fetches,timers,elements,setUnder(value){under=value;},setFocus(value){focused=value;},replaceCanvas(){current.isConnected=false;current=canvas();under=current;for(const fn of observers)fn();for(const fn of timers.splice(0))fn();},
     driver(){const socket=new context.WebSocket('wss://127.51.68.120:8181/','wamp');socket.socket.open();return socket;},
     ready(){sockets[0].open();sockets[0].emit('message',{data:JSON.stringify({kind:'settings',enabled:true,captureReady:true,toggleKey:'F8'})});},
     state(){return JSON.parse(sockets[0].sent.at(-1));}};
@@ -89,4 +91,109 @@ test('restart during initial controller creation still resolves the SDK request'
   driver.socket.close();for(const timer of h.timers.splice(0))timer();
   driver.socket.open();driver.socket.emit('message',{data:JSON.stringify([0,'new-session',1,'TrackPad CAD'])});
   driver.socket.emit('message',{data:JSON.stringify([3,'mouse',{connexion:'mouse0'}])});assert.equal(replies,1);
+});
+
+function markerFixture() {
+  const h = harness('Win32');
+  h.ready();
+  const driver = h.driver();
+  const camera = {
+    matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,10,1],
+    bounds: [-2,-2,-1,2,2,100], perspective: false, reads: [], defer: false, replies: []
+  };
+  // Reproduce Onshape's real behavior: setPivotVisible acknowledges without drawing.
+  driver.onmessage = event => {
+    const message = JSON.parse(event.data);
+    if (message[0] !== 8) return;
+    const call = message[2];
+    let result = null;
+    if (call[2] === 'self:read') {
+      camera.reads.push(call[4]);
+      result = {'view.affine': camera.matrix, 'view.perspective': camera.perspective,
+        'view.extents': camera.bounds, 'view.frustum': camera.bounds}[call[4]];
+    } else if (call[4] === 'view.affine') camera.matrix = call[5];
+    else if (call[4] === 'view.extents') camera.bounds = call[5];
+    const reply = JSON.stringify([3, call[1], result]);
+    if (camera.defer && call[2] === 'self:read') camera.replies.push(reply);
+    else driver.send(reply);
+  };
+  let id = 0;
+  const update = (property, value) => driver.socket.emit('message', {
+    data: JSON.stringify([8,'topic',[2,`server-${++id}`,'self:update','',property,value]])
+  });
+  const flush = () => { for (const fn of h.timers.splice(0)) fn(); };
+  const show = point => { update('pivot.position', point); update('pivot.visible', true); update('transaction', 0); flush(); };
+  return {h, driver, camera, update, flush, show};
+}
+
+test('helper draws a projected dot despite the SDK visibility no-op without extra bridge traffic', () => {
+  const {h, driver, camera, update, flush} = markerFixture();
+  update('pivot.position', [0.4, 0.2, 0]);
+  update('pivot.visible', true);
+  update('transaction', 0);
+  const before = driver.socket.sent.length;
+  flush();
+  assert.equal(driver.socket.sent.length, before, 'Local camera queries must not enter the bridge');
+  assert.deepEqual(camera.reads, ['view.affine', 'view.perspective', 'view.extents']);
+  assert.equal(h.elements.length, 1);
+  const dot = h.elements[0];
+  assert.equal(dot.style.display, 'block');
+  assert.equal(dot.style.left, '580px');
+  assert.equal(dot.style.top, '320px');
+  assert.match(dot.style.cssText, /pointer-events:none/);
+  // Keep the marker attached to the world point after camera pan and zoom.
+  const matrix = [...camera.matrix]; matrix[12] = 0.4;
+  update('view.affine', matrix); update('transaction', 0); flush();
+  assert.equal(dot.style.left, '500px');
+  update('view.extents', [-1,-1,-1,1,1,100]); update('transaction', 0); flush();
+  assert.equal(dot.style.top, '290px');
+  update('pivot.visible', false);
+  assert.equal(dot.style.display, 'none');
+});
+
+test('marker uses perspective projection and hides offscreen, behind camera and invalid points', () => {
+  const {h, camera, show} = markerFixture();
+  camera.perspective = true; camera.bounds = [-1,-1,1,1,1,100];
+  show([1, 0.5, 0]);
+  const dot = h.elements[0];
+  assert.equal(dot.style.left, '540px'); assert.equal(dot.style.top, '335px');
+  assert.ok(camera.reads.includes('view.frustum'));
+  for (const point of [[100,0,0], [0,0,11], null, [0,'bad',0]]) {
+    show(point); assert.equal(dot.style.display, 'none');
+  }
+});
+
+test('Show orbit point setting hides immediately and preserves point selection when reenabled', () => {
+  const {h, camera, show, flush} = markerFixture();
+  show([0.4, 0.2, 0]); const dot = h.elements[0];
+  const settings = showOrbitPoint => h.sockets[0].emit('message', {
+    data: JSON.stringify({kind:'settings', enabled:true, captureReady:true, toggleKey:'F8', showOrbitPoint})
+  });
+  settings(false); assert.equal(dot.style.display, 'none');
+  const readCount = camera.reads.length;
+  show([0.8, 0, 0]); assert.equal(camera.reads.length, readCount);
+  settings(true); flush();
+  assert.equal(dot.style.display, 'block'); assert.equal(dot.style.left, '660px');
+  h.setFocus(false); h.context.emit('blur'); assert.equal(dot.style.display, 'none');
+  h.setFocus(true); h.context.emit('focus'); flush(); assert.equal(dot.style.display, 'block');
+  h.sockets[0].close(); assert.equal(dot.style.display, 'none');
+});
+
+test('disconnect and late local replies never redraw a stale dot or enter reconnect queue', () => {
+  const {h, driver, camera, show, flush} = markerFixture();
+  show([0,0,0]); const dot = h.elements[0];
+  camera.defer = true; h.context.emit('resize'); flush();
+  assert.equal(camera.replies.length, 1);
+  driver.socket.close(); assert.equal(dot.style.display, 'none');
+  driver.send(camera.replies[0]);
+  assert.equal(driver.queue.length, 0);
+  assert.equal(dot.style.display, 'none');
+});
+
+test('canvas replacement and resizing reproject the dot and socket close disposes it', () => {
+  const {h, driver, show, flush} = markerFixture();
+  show([0,0,0]); const dot = h.elements[0];
+  h.replaceCanvas(); h.context.emit('resize'); flush();
+  assert.equal(dot.style.display, 'block');
+  driver.close(); assert.equal(dot.removed, true);
 });

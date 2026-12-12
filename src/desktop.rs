@@ -117,6 +117,7 @@ impl Desktop {
         self.settings.roll_filter_strength = defaults.roll_filter_strength;
         self.settings.invert_orbit = defaults.invert_orbit;
         self.settings.invert_pan = defaults.invert_pan;
+        self.settings.show_orbit_point = defaults.show_orbit_point;
         self.preview();
     }
     fn refresh(&mut self) -> bool {
@@ -257,7 +258,9 @@ fn motion_page(s: &Desktop, k: &Kit) -> El {
                 .child(Switch::new(s.settings.invert_orbit).label("Invert orbit")
                     .on_toggle(|s: &mut Desktop| {s.settings.invert_orbit = !s.settings.invert_orbit; s.preview();}).build(k).key("invert-orbit"))
                 .child(Switch::new(s.settings.invert_pan).label("Invert pan")
-                    .on_toggle(|s: &mut Desktop| {s.settings.invert_pan = !s.settings.invert_pan; s.preview();}).build(k).key("invert-pan"))))
+                    .on_toggle(|s: &mut Desktop| {s.settings.invert_pan = !s.settings.invert_pan; s.preview();}).build(k).key("invert-pan")))
+            .child(Switch::new(s.settings.show_orbit_point).label("Show orbit point")
+                .on_toggle(|s: &mut Desktop| {s.settings.show_orbit_point = !s.settings.show_orbit_point; s.preview();}).build(k).key("show-orbit-point")))
         .child(card("filtering", k).child(heading("Smoothing", k))
             .child(smoothing_slider(s,k,false))
             .child(muted("Filters pan, zoom and orbit. Set to 0 ms for direct response. Roll has its own controls in the Roll tab.", k)))
@@ -678,6 +681,24 @@ mod tests {
     }
     fn press(rt: &mut Runtime<Desktop>, key: &str) {
         rt.click(key);
+    }
+    #[test]
+    fn orbit_point_visibility_previews_saves_and_resets_without_changing_navigation() {
+        let (dir, mut rt) = runtime();
+        assert!(rt.state.settings.show_orbit_point);
+        press(&mut rt, "show-orbit-point");
+        assert!(!rt.state.settings.show_orbit_point);
+        assert!(!rt.state.app.settings.read().unwrap().show_orbit_point);
+        assert_eq!(rt.state.settings.orbit_speed, 3.);
+        press(&mut rt, "save-preferences");
+        assert!(
+            !Store::open(dir.path(), None)
+                .unwrap()
+                .settings
+                .show_orbit_point
+        );
+        press(&mut rt, "reset-motion");
+        assert!(rt.state.settings.show_orbit_point);
     }
     #[test]
     fn rune_controls_preview_and_save_roll_without_changing_orbit() {

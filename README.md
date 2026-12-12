@@ -80,7 +80,9 @@ The app auto-detects a readable calibrated touchpad if no device is specified. G
 
 These are implemented adapters, not a claim of end-to-end verification on hardware that was unavailable here. Safari is not packaged with a helper. This version targets Onshape; the old native-CAD virtual HID output path is not included. Three-finger taps are recognized in the engine, but frame-selection output is not connected in this rewrite.
 
-Double-tap with one finger while hovering over a model surface to set the orbit point. The native orbit dot briefly shows the picked point; subsequent orbit and roll use that point. Empty-space taps keep the previous point. The selection persists between gestures and resets when switching documents/model tabs or reconnecting the navigation client.
+Double-tap with one finger while hovering over a model surface to set the orbit point. The helper's blue orbit dot briefly shows the picked point, and appears during orbit and roll. Empty-space taps keep the previous point. The selection persists between gestures and resets when switching documents/model tabs or reconnecting the navigation client. Helper version 2.0.2 or later is required to display the dot; Onshape's SDK accepts pivot visibility requests but does not draw a marker itself.
+
+Use **Motion → Show orbit point** to toggle the dot. The change previews immediately; **Save preferences** keeps it between launches. Hiding the dot leaves double-tap selection and the orbit center unchanged.
 
 ## Settings and migration
 
@@ -121,6 +123,7 @@ Editable icons live in `assets/icon.svg` and `assets/tray.svg`. Their PNG, ICO a
 | `src/protocol.rs` | Onshape's WAMP v1 navigation property exchange and RPC timeout |
 | `src/server.rs` | Background loopback bridge, target gating, settings, WebSocket sessions |
 | `extension/onshape.js` | Driver endpoint redirection and canvas/focus metadata |
+| `extension/pivot-marker.js` | Orbit-point overlay projected through the Onshape SDK camera |
 
 The service binds only to `127.0.0.1:17831`, checks Host and WebSocket Origin, and limits message sizes. The desktop window controls shared application state directly. The diagnostic HTTP API requires a per-run token and the local Origin for changes. Only the Onshape origin is accepted for navigation connections. Motion queues are bounded; focus loss and missing RPC responses discard queued motion.
 

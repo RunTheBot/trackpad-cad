@@ -14,10 +14,15 @@
       this.prefixes = new Map(); this.creates = new Map(); this.topics = new Set();
       this.focus = null; this.queue = []; this.queueBytes = 0;
       this.pendingCalls = new Set();
+      this.marker = new window.TrackPadPivotMarker(data => this.emit('message', new MessageEvent('message', { data })));
       this.reconnectNow();
     }
-    emit(name, event) { this.dispatchEvent(event); if (typeof this[`on${name}`] === 'function') this[`on${name}`].call(this, event); }
-    mark(value) { if (this.available === value) return; this.available = value; this.availability(value, this); }
+    emit(name, event) {
+      this.dispatchEvent(event); if (typeof this[`on${name}`] === 'function') this[`on${name}`].call(this, event);
+      if (name === 'message') this.marker.observe(event.data);
+    }
+    mark(value) { if (this.available === value) return; this.available = value; if (!value) this.marker.reset(); this.availability(value, this); }
+    setMarkerActive(value) { this.marker.setActive(value && this.available); }
     remember(text) {
       try {
         const a = JSON.parse(text);
@@ -31,6 +36,7 @@
     }
     send(data) {
       if (this.closed || !this.opened) throw new DOMException('WebSocket is not open', 'InvalidStateError');
+      if (typeof data === 'string' && this.marker.reply(data)) return;
       if (typeof data === 'string') this.remember(data);
       if (this.socket?.readyState === NativeWebSocket.OPEN && !this.resuming) { this.socket.send(data); return; }
       if (typeof data !== 'string' || this.queue.length >= 64 || this.queueBytes + data.length > 1048576)
@@ -99,6 +105,7 @@
       this.closed = true; this.readyState = NativeWebSocket.CLOSED;
       if (this.retry) clearTimeout(this.retry); this.retry = 0;
       this.mark(false); this.socket?.close(code, reason);
+      this.marker.dispose();
       this.emit('close', new CloseEvent('close', { code, reason, wasClean: true }));
     }
   }

@@ -421,9 +421,15 @@ async fn helper_is_notified_when_capture_becomes_ready_after_connecting() {
     )
     .await
     .unwrap();
-    assert_eq!(receive(&mut socket).await["captureReady"], false);
+    let settings = receive(&mut socket).await;
+    assert_eq!(settings["captureReady"], false);
+    assert_eq!(settings["showOrbitPoint"], true);
     app.capture.lock().unwrap().status.lock().unwrap().running = true;
     assert_eq!(receive(&mut socket).await["captureReady"], true);
+    let mut next = app.settings.read().unwrap().clone();
+    next.show_orbit_point = false;
+    app.preview_settings(next).unwrap();
+    assert_eq!(receive(&mut socket).await["showOrbitPoint"], false);
     socket.close(None).await.unwrap();
     app.shutdown();
     server.abort();

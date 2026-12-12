@@ -141,9 +141,9 @@ impl App {
             .send_modify(|n| *n = n.wrapping_add(1));
     }
     fn page_settings(&self) -> Value {
-        let key = self.settings.read().unwrap().toggle_key.clone();
+        let settings = self.settings.read().unwrap();
         let ready = self.capture.lock().unwrap().status.lock().unwrap().running;
-        json!({"kind":"settings","enabled":self.enabled.load(Ordering::Acquire),"toggleKey":key,"captureReady":ready})
+        json!({"kind":"settings","enabled":self.enabled.load(Ordering::Acquire),"toggleKey":settings.toggle_key,"captureReady":ready,"showOrbitPoint":settings.show_orbit_point})
     }
     pub fn shutdown(&self) {
         self.enabled.store(false, Ordering::Release);

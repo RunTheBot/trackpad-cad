@@ -288,8 +288,8 @@ impl Protocol {
         let rotating =
             chain.motion.orbit_x != 0. || chain.motion.orbit_y != 0. || chain.motion.roll != 0.;
         if rotating && !self.pivot_visible {
-            // These SDK callbacks draw Onshape's native marker at our actual orbit center.
-            // Batch them with the camera; never wait for a separate marker ACK.
+            // The helper draws this SDK marker: Onshape's own visibility callback
+            // is a no-op. Batch with the camera without waiting for a marker ACK.
             outgoing.push(
                 self.rpc(
                     "self:update",
