@@ -269,7 +269,7 @@ fn motion_page(s: &Desktop, k: &Kit) -> El {
             .child(setting_row("Pan",muted("Shift + two fingers",k),k))
             .child(setting_row("Zoom",muted("Pinch",k),k))
             .child(setting_row("Roll",muted("Twist two fingers",k),k))
-            .child(setting_row("Set orbit point",muted("One-finger double tap",k),k)))
+            .child(setting_row("Set orbit point",muted("Double Control",k),k)))
 }
 fn roll_filter_slider(s: &Desktop, k: &Kit, threshold: bool) -> El {
     let (key, name, value, max, step, display) = if threshold {

@@ -10,6 +10,8 @@
   let controls = { enabled: false, captureReady: false, toggleKey: 'F8' };
   let page = null, retry = 0, delay = 250, suspended = false;
   let hovered = null, pointer = null, shift = false, lastState = '';
+  let controlDown = null, lastControl = null;
+  const resetControl = () => { controlDown = null; lastControl = null; };
   const canvas = () => document.querySelector('canvas#canvas');
   const driverUrl = value => {
     try {
@@ -36,6 +38,7 @@
   };
   const active = () => document.visibilityState === 'visible' && document.hasFocus() && hovered !== null && hovered === canvas();
   const announce = (force = false) => {
+    if (!active() || !controls.enabled || !sdkSockets.size) resetControl();
     for (const driver of drivers) driver.setMarkerActive(controls.showOrbitPoint !== false && controls.enabled && controls.captureReady && active() && sdkSockets.has(driver));
     const message = JSON.stringify({ active: active(), sdk: sdkSockets.size > 0, shift, url: location.href });
     if (page?.readyState !== NativeWebSocket.OPEN || (!force && message === lastState)) return;
@@ -100,6 +103,20 @@
   });
   window.addEventListener('pageshow', () => { suspended = false; wake(); });
   for (const name of ['keydown', 'keyup']) document.addEventListener(name, event => {
+    const typing = event.target?.closest?.('input,textarea,select,[contenteditable="true"]');
+    if (!event.isTrusted || typing || !active() || !controls.enabled || !sdkSockets.size || event.altKey || event.metaKey || event.shiftKey) resetControl();
+    else if (event.key === 'Control') {
+      if (name === 'keydown' && !event.repeat && controlDown === null) controlDown = event.timeStamp;
+      if (name === 'keyup') {
+        const now = event.timeStamp;
+        if (controlDown !== null && now >= controlDown && now - controlDown <= 250 && !event.ctrlKey) {
+          if (lastControl !== null && now >= lastControl && now - lastControl <= 350) {
+            resetControl();
+            if (page?.readyState === NativeWebSocket.OPEN) page.send(JSON.stringify({ kind: 'setOrbitPoint' }));
+          } else { lastControl = now; controlDown = null; }
+        } else resetControl();
+      }
+    } else if (name === 'keydown') resetControl();
     if (event.key === 'Shift') { shift = name === 'keydown'; announce(); }
     if (name !== 'keydown' || event.repeat || !event.isTrusted || event.ctrlKey || event.altKey || event.metaKey ||
         event.key.toUpperCase() !== controls.toggleKey.toUpperCase() || event.target?.closest?.('input,textarea,select,[contenteditable="true"]')) return;

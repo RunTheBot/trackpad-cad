@@ -371,6 +371,11 @@ async fn page_connection(app: Arc<App>, tab: String, mut socket: WebSocket) {
                     last_seen=std::time::Instant::now();
                     let Ok(value)=serde_json::from_str::<Value>(&text)else{break};
                     if value.get("kind").and_then(Value::as_str)==Some("toggle") {app.enabled.fetch_xor(true,Ordering::AcqRel);app.changed();}
+                    else if value.get("kind").and_then(Value::as_str)==Some("setOrbitPoint") {
+                        if app.allowed(&tab) {
+                            let _=app.motions.send(Motion {set_orbit_point:true,generation:app.control.generation.load(Ordering::Acquire),..Motion::default()});
+                        }
+                    }
                     else if let Ok(page)=serde_json::from_value::<Page>(value){app.pages.lock().unwrap().insert(tab.clone(),page);app.changed();}
                 },
                 Some(Ok(Message::Pong(_)))=>last_seen=std::time::Instant::now(),

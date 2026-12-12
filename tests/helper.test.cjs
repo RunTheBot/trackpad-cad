@@ -126,6 +126,35 @@ function markerFixture() {
   return {h, driver, camera, update, flush, show};
 }
 
+test('two standalone Control presses set the orbit point once without suppressing keyboard input', () => {
+  const h = harness(); h.ready(); h.driver();
+  let prevented = 0;
+  const key = (name, timeStamp, extra={}) => h.document.emit(name, {key:'Control', isTrusted:true,
+    timeStamp, ctrlKey:name==='keydown', target:{closest:()=>null}, preventDefault(){prevented++;}, ...extra});
+  key('keydown', 0); key('keyup', 30);
+  assert.equal(h.sockets[0].sent.filter(s=>JSON.parse(s).kind==='setOrbitPoint').length, 0);
+  key('keydown', 150); key('keydown', 170, {repeat:true}); key('keyup', 190);
+  assert.equal(h.sockets[0].sent.filter(s=>JSON.parse(s).kind==='setOrbitPoint').length, 1);
+  key('keydown', 220); key('keyup', 250);
+  assert.equal(h.sockets[0].sent.filter(s=>JSON.parse(s).kind==='setOrbitPoint').length, 1);
+  assert.equal(prevented, 0);
+});
+
+test('Control shortcuts, long holds, typing, focus loss, repeats and untrusted keys cannot select a pivot', () => {
+  for (const reason of ['shortcut','hold','typing','blur','repeat','untrusted','timeout','toolbar']) {
+    const h = harness(); h.ready(); h.driver();
+    const key = (name, timeStamp, extra={}) => h.document.emit(name, {key:'Control',isTrusted:true,
+      timeStamp,ctrlKey:name==='keydown',target:{closest:()=>null},...extra});
+    key('keydown', 0); key('keyup', 20);
+    if (reason==='blur') { h.setFocus(false); h.context.emit('blur'); h.setFocus(true); h.context.emit('focus'); }
+    if (reason==='toolbar') { h.setUnder({}); h.document.emit('pointermove',{clientX:1,clientY:1}); }
+    key('keydown', 100, {repeat:reason==='repeat',isTrusted:reason!=='untrusted',target:{closest:()=>reason==='typing'?{}:null}});
+    if (reason==='shortcut') key('keydown',110,{key:'c'});
+    key('keyup', reason==='hold'||reason==='timeout'?500:140);
+    assert.equal(h.sockets[0].sent.filter(s=>JSON.parse(s).kind==='setOrbitPoint').length,0,reason);
+  }
+});
+
 test('helper draws a projected dot despite the SDK visibility no-op without extra bridge traffic', () => {
   const {h, driver, camera, update, flush} = markerFixture();
   update('pivot.position', [0.4, 0.2, 0]);

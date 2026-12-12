@@ -40,7 +40,7 @@ The app opens a native desktop window built with [Rune](https://github.com/anoma
 | Shift + two-finger translation | Pan |
 | Pinch | Zoom |
 | Twist two fingers | Roll around the screen normal |
-| One-finger double tap | Set the orbit point to the surface under the cursor |
+| Double Control | Set the orbit point to the surface under the cursor |
 
 Moving into toolbars, blurring the tab, hiding the page, losing the helper connection, or pausing navigation stops routing. The helper suppresses duplicate browser scroll/zoom only while the native app is ready and owns the active canvas. Motion settings preview immediately; **Save preferences** persists them.
 
@@ -80,9 +80,9 @@ The app auto-detects a readable calibrated touchpad if no device is specified. G
 
 These are implemented adapters, not a claim of end-to-end verification on hardware that was unavailable here. Safari is not packaged with a helper. This version targets Onshape; the old native-CAD virtual HID output path is not included. Three-finger taps are recognized in the engine, but frame-selection output is not connected in this rewrite.
 
-Double-tap with one finger while hovering over a model surface to set the orbit point. The helper's blue orbit dot briefly shows the picked point, and appears during orbit and roll. Empty-space taps keep the previous point. The selection persists between gestures and resets when switching documents/model tabs or reconnecting the navigation client. Helper version 2.0.2 or later is required to display the dot; Onshape's SDK accepts pivot visibility requests but does not draw a marker itself.
+Press and release Control twice quickly while hovering over a model surface to set the orbit point. This shortcut requires helper version 2.0.3 or later. Control shortcuts such as Copy do not count. The helper's blue orbit dot briefly shows the picked point, and appears during orbit and roll. Picking empty space keeps the previous point. The selection persists between gestures and resets when switching documents/model tabs or reconnecting the navigation client. Onshape's SDK accepts pivot visibility requests but does not draw a marker itself.
 
-Use **Motion → Show orbit point** to toggle the dot. The change previews immediately; **Save preferences** keeps it between launches. Hiding the dot leaves double-tap selection and the orbit center unchanged.
+Use **Motion → Show orbit point** to toggle the dot. The change previews immediately; **Save preferences** keeps it between launches. Hiding the dot leaves double-Control selection and the orbit center unchanged.
 
 ## Settings and migration
 

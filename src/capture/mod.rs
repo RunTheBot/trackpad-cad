@@ -234,7 +234,7 @@ mod tests {
     use super::*;
     use crate::gesture::Contact;
     #[test]
-    fn double_tap_action_is_published_on_lift_without_two_contacts() {
+    fn double_tap_does_not_publish_orbit_point_action() {
         let (mut sink, mut rx) = sink();
         let finger = || {
             vec![Contact {
@@ -253,13 +253,8 @@ mod tests {
         let actions: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
             .filter(|motion| motion.set_orbit_point)
             .collect();
-        assert_eq!(actions.len(), 1);
-        assert_eq!(
-            actions[0].generation,
-            sink.control.generation.load(Ordering::Acquire)
-        );
+        assert!(actions.is_empty());
         assert!(!sink.control.contacts_down.load(Ordering::Acquire));
-        assert_eq!(actions[0].axes(), [0.; 6]);
         sink.tick();
         assert!(rx.try_recv().is_err());
     }

@@ -64,7 +64,6 @@ pub struct Engine {
     down_ms: f64,
     peak: usize,
     tap_ok: bool,
-    last_tap: Option<(f64, Contact)>,
     twist_angle: f64,
     twist_travel: f64,
     twist_other: f64,
@@ -211,7 +210,6 @@ impl Engine {
             .as_ref()
             .is_some_and(|p| p.shift != sample.shift)
         {
-            self.last_tap = None;
             self.tap_ok = false;
         }
         if count > 0 && self.previous.as_ref().is_none_or(|p| p.contacts.is_empty()) {
@@ -237,23 +235,8 @@ impl Engine {
                 .is_some_and(|p| !p.contacts.is_empty())
         {
             let frame_selection = self.tap_ok && self.peak == 3 && sample.ms - self.down_ms <= 220.;
-            let mut set_orbit_point = false;
-            if self.tap_ok && self.peak == 1 && !sample.shift && sample.ms - self.down_ms <= 220. {
-                let position = self.starts[0];
-                if self.last_tap.is_some_and(|(ms, previous)| {
-                    sample.ms - ms <= 320. && distance(position, previous) <= 4.
-                }) {
-                    set_orbit_point = true;
-                    self.last_tap = None;
-                } else {
-                    self.last_tap = Some((sample.ms, position));
-                }
-            } else {
-                self.last_tap = None;
-            }
             self.pending = Motion {
                 frame_selection,
-                set_orbit_point,
                 ..Motion::default()
             };
             self.starts.clear();
@@ -315,9 +298,6 @@ impl Engine {
             self.cancel();
             return Motion::default();
         }
-        if self.last_tap.is_some_and(|(when, _)| ms - when > 320.) {
-            self.last_tap = None;
-        }
         if self.previous.as_ref().is_some_and(|p| ms - p.ms > 80.) {
             if self
                 .previous
@@ -359,7 +339,7 @@ mod tests {
         }
     }
     #[test]
-    fn single_finger_double_tap_survives_idle_ticks_and_fires_once_on_second_lift() {
+    fn single_finger_double_tap_does_not_select_orbit_point() {
         let mut e = Engine::default();
         e.feed(finger(0., 1, 30.));
         e.feed(lift(30.));
@@ -369,7 +349,10 @@ mod tests {
         assert!(e.tick(185.).is_zero());
         e.feed(lift(210.));
         let action = e.tick(215.);
-        assert!(action.set_orbit_point);
+        assert!(
+            !action.set_orbit_point,
+            "Trackpad taps must not select an orbit point"
+        );
         assert_eq!(action.axes(), [0.; 6]);
         assert!(e.tick(220.).is_zero());
         e.feed(finger(250., 10, 30.));

@@ -93,13 +93,7 @@ async fn released_double_tap_selects_surface_and_next_orbit_uses_it() {
     .await;
     assert_eq!(receive(&mut socket).await[1], "ready");
     assert!(!app.control.contacts_down.load(Ordering::Acquire));
-    app.motions
-        .send(Motion {
-            generation: app.control.generation.load(Ordering::Acquire),
-            set_orbit_point: true,
-            ..Motion::default()
-        })
-        .unwrap();
+    send(&mut page, json!({"kind":"setOrbitPoint"})).await;
     let point = json!([0.7, 0.3, 0.]);
     let mut ray_writes = 0;
     let mut marker = false;
