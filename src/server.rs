@@ -409,7 +409,7 @@ async fn driver_connection(app: Arc<App>, tab: String, socket: WebSocket) {
                 Some(Ok(Message::Text(text)))=>{
                     let mut outgoing=synchronize_source(&app,&tab,&mut protocol);
                     let settings=app.settings.read().unwrap().clone();
-                    match serde_json::from_str(&text).map_err(anyhow::Error::from).and_then(|value|protocol.message(&value,&settings,app.allowed(&tab)&&app.control.contacts_down.load(Ordering::Acquire))){Ok(out)=>{outgoing.extend(out);outgoing},Err(error)=>{tracing::warn!("Onshape protocol: {error}");break;}}
+                    match serde_json::from_str(&text).map_err(anyhow::Error::from).and_then(|value|protocol.message(&value,&settings,app.allowed(&tab))){Ok(out)=>{outgoing.extend(out);outgoing},Err(error)=>{tracing::warn!("Onshape protocol: {error}");break;}}
                 },
                 Some(Ok(Message::Ping(bytes)))=>{if sender.send(Message::Pong(bytes)).await.is_err(){break;}continue;},
                 Some(Ok(Message::Close(_)))|None|Some(Err(_))=>break,
@@ -418,9 +418,11 @@ async fn driver_connection(app: Arc<App>, tab: String, socket: WebSocket) {
             incoming=motions.recv()=>match incoming {
                 Ok(motion)=>{
                     let mut outgoing=synchronize_source(&app,&tab,&mut protocol);
-                    if app.allowed(&tab)&&app.control.contacts_down.load(Ordering::Acquire)
+                    if app.allowed(&tab)&&(motion.set_orbit_point||app.control.contacts_down.load(Ordering::Acquire))
                         &&motion.generation==app.control.generation.load(Ordering::Acquire){
-                        *app.last_motion.lock().unwrap()=motion;outgoing.extend(protocol.motion(motion));
+                        *app.last_motion.lock().unwrap()=motion;
+                        if motion.set_orbit_point {outgoing.extend(protocol.select_pivot());}
+                        else {outgoing.extend(protocol.motion(motion));}
                     }
                     outgoing
                 },
@@ -431,6 +433,7 @@ async fn driver_connection(app: Arc<App>, tab: String, socket: WebSocket) {
             _=watchdog.tick()=>{let mut outgoing=synchronize_source(&app,&tab,&mut protocol);outgoing.extend(protocol.expire());outgoing}
         };
         let prepared_generation = protocol.source_generation();
+        let picking_pivot = protocol.picking_pivot();
         // Cleanup may need its own transaction to redraw a hidden pivot. Permit
         // that begin only in a batch containing exclusively teardown messages.
         let cleanup_batch = outgoing.iter().all(|message| {
@@ -443,7 +446,7 @@ async fn driver_connection(app: Arc<App>, tab: String, socket: WebSocket) {
             if navigation_request
                 && !release
                 && (!app.allowed(&tab)
-                    || !app.control.contacts_down.load(Ordering::Acquire)
+                    || (!picking_pivot && !app.control.contacts_down.load(Ordering::Acquire))
                     || prepared_generation != app.control.generation.load(Ordering::Acquire))
             {
                 for release in protocol.cancel() {
@@ -471,10 +474,21 @@ fn transaction_begin(message: &Value) -> bool {
     message[0] == 8 && message[2][4] == "transaction" && message[2][5] == 1
 }
 fn synchronize_source(app: &App, tab: &str, protocol: &mut Protocol) -> Vec<Value> {
-    protocol.synchronize_source(
+    let context = app
+        .pages
+        .lock()
+        .unwrap()
+        .get(tab)
+        .map(|page| page.url.clone());
+    let mut outgoing = protocol.set_context(context.as_deref());
+    if !app.allowed(tab) {
+        outgoing.extend(protocol.cancel());
+    }
+    outgoing.extend(protocol.synchronize_source(
         app.control.generation.load(Ordering::Acquire),
-        app.control.contacts_down.load(Ordering::Acquire) && app.allowed(tab),
-    )
+        app.control.contacts_down.load(Ordering::Acquire),
+    ));
+    outgoing
 }
 pub async fn serve(app: Arc<App>) -> Result<()> {
     let listener=tokio::net::TcpListener::bind("127.0.0.1:17831").await.context("Port 17831 is in use. Exit the old TrackPad CAD tray application before starting this version.")?;

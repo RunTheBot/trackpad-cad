@@ -2,20 +2,48 @@ use crate::{config::Settings, gesture::Motion};
 use anyhow::{Result, ensure};
 use glam::{DMat3, DMat4, DQuat, DVec3};
 
+/// The SDK's pointer position is already in world coordinates on the near plane.
+pub fn pointer_ray(
+    affine: [f64; 16],
+    pointer: [f64; 3],
+    perspective: bool,
+) -> Result<([f64; 3], [f64; 3])> {
+    ensure!(
+        affine
+            .iter()
+            .chain(&pointer)
+            .all(|v| v.is_finite() && v.abs() < 1e20),
+        "Invalid hit-test camera."
+    );
+    let camera = DMat4::from_cols_array(&affine);
+    let origin = DVec3::from_array(pointer);
+    let direction = if perspective {
+        origin - camera.w_axis.truncate()
+    } else {
+        -camera.z_axis.truncate()
+    };
+    ensure!(
+        direction.length_squared() > 1e-20 && direction.is_finite(),
+        "Invalid hit-test direction."
+    );
+    Ok((pointer, direction.normalize().to_array()))
+}
+
 #[derive(Clone)]
 pub struct View {
     pub affine: [f64; 16],
     pub model: [f64; 6],
     pub extents: [f64; 6],
     pub perspective: bool,
+    pub pivot: Option<[f64; 3]>,
 }
 impl View {
     pub fn pivot_position(&self) -> [f64; 3] {
-        [
+        self.pivot.unwrap_or([
             (self.model[0] + self.model[3]) / 2.,
             (self.model[1] + self.model[4]) / 2.,
             (self.model[2] + self.model[5]) / 2.,
-        ]
+        ])
     }
     pub fn apply(&self, m: Motion, s: &Settings) -> Result<([f64; 16], [f64; 6])> {
         ensure!(
@@ -23,6 +51,7 @@ impl View {
                 .iter()
                 .chain(&self.model)
                 .chain(&self.extents)
+                .chain(self.pivot.iter().flatten())
                 .all(|v| v.is_finite() && v.abs() < 1e20),
             "Invalid camera state."
         );
@@ -69,6 +98,48 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hit_rays_use_world_near_plane_and_camera_projection() {
+        let affine = DMat4::from_translation(DVec3::new(0., 0., 10.)).to_cols_array();
+        assert_eq!(
+            pointer_ray(affine, [1., 0., 9.], false).unwrap(),
+            ([1., 0., 9.], [-0., -0., -1.])
+        );
+        let (origin, direction) = pointer_ray(affine, [1., 0., 9.], true).unwrap();
+        assert_eq!(origin, [1., 0., 9.]);
+        assert!(
+            (DVec3::from_array(direction) - DVec3::new(1., 0., -1.).normalize()).length() < 1e-12
+        );
+        assert!(pointer_ray(affine, [0., 0., 10.], true).is_err());
+        assert!(pointer_ray(affine, [f64::NAN, 0., 0.], false).is_err());
+    }
+    #[test]
+    fn selected_orbit_point_keeps_its_screen_position_when_rotating() {
+        let mut v = view();
+        let point = [0.7, -0.3, 0.4];
+        v.pivot = Some(point);
+        for perspective in [false, true] {
+            v.perspective = perspective;
+            let before = DMat4::from_cols_array(&v.affine)
+                .inverse()
+                .transform_point3(DVec3::from_array(point));
+            let (after, _) = v
+                .apply(
+                    Motion {
+                        orbit_x: 0.1,
+                        orbit_y: -0.2,
+                        roll: 0.05,
+                        ..Motion::default()
+                    },
+                    &Settings::default(),
+                )
+                .unwrap();
+            let after = DMat4::from_cols_array(&after)
+                .inverse()
+                .transform_point3(DVec3::from_array(point));
+            assert!((after - before).length() < 1e-10);
+        }
+    }
     #[test]
     fn roll_amplifies_physical_angle_independently_of_overall_speed() {
         for amplification in [1., 2., 5.] {
@@ -140,6 +211,7 @@ mod tests {
             model: [-1., -1., -1., 1., 1., 1.],
             extents: [-2., -2., -2., 2., 2., 2.],
             perspective: false,
+            pivot: None,
         }
     }
     #[test]

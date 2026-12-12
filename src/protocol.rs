@@ -1,6 +1,10 @@
 //! The small WAMP v1 subset used by Onshape's existing 3Dconnexion client.
 //! Protocol facts were checked against spnav-onshape-bridge; no upstream implementation is bundled.
-use crate::{config::Settings, gesture::Motion, navigation::View};
+use crate::{
+    config::Settings,
+    gesture::Motion,
+    navigation::{View, pointer_ray},
+};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -26,6 +30,22 @@ struct Chain {
     next_affine: [f64; 16],
     next_extents: [f64; 6],
 }
+enum PickStep {
+    Affine,
+    Perspective,
+    Pointer,
+    Ray,
+    Hit,
+    Commit,
+}
+struct Pick {
+    step: PickStep,
+    id: String,
+    started: Instant,
+    affine: [f64; 16],
+    perspective: bool,
+    ray_acks: Vec<String>,
+}
 #[derive(Default)]
 pub struct Protocol {
     prefixes: HashMap<String, String>,
@@ -43,18 +63,55 @@ pub struct Protocol {
     current_settings: Settings,
     source_generation: u64,
     transaction_open: bool,
+    pick: Option<Pick>,
+    selected_pivot: Option<[f64; 3]>,
+    preview_until: Option<Instant>,
+    context: Option<String>,
 }
 impl Protocol {
     pub fn synchronize_source(&mut self, generation: u64, contacts_down: bool) -> Vec<Value> {
-        if generation != self.source_generation || !contacts_down {
+        if generation != self.source_generation {
             self.source_generation = generation;
             self.cancel()
+        } else if !contacts_down
+            && self.pick.is_none()
+            && (self.navigating || self.chain.is_some() || self.transaction_open)
+        {
+            self.cancel_navigation()
         } else {
             vec![]
         }
     }
     pub fn source_generation(&self) -> u64 {
         self.source_generation
+    }
+    pub fn set_context(&mut self, context: Option<&str>) -> Vec<Value> {
+        if self.context.as_deref() == context {
+            return vec![];
+        }
+        self.context = context.map(str::to_owned);
+        self.selected_pivot = None;
+        self.cancel()
+    }
+    pub fn picking_pivot(&self) -> bool {
+        self.pick.is_some()
+    }
+    pub fn select_pivot(&mut self) -> Vec<Value> {
+        if !self.ready() {
+            return vec![];
+        }
+        let mut outgoing = self.cancel();
+        let (id, request) = self.rpc("self:read", "view.affine", None);
+        self.pick = Some(Pick {
+            step: PickStep::Affine,
+            id,
+            started: Instant::now(),
+            affine: [0.; 16],
+            perspective: false,
+            ray_acks: Vec::new(),
+        });
+        outgoing.push(request);
+        outgoing
     }
     pub fn configure(&mut self, settings: &Settings) {
         self.current_settings = settings.clone();
@@ -79,6 +136,11 @@ impl Protocol {
         uri.into()
     }
     pub fn cancel(&mut self) -> Vec<Value> {
+        self.pick = None;
+        self.preview_until = None;
+        self.cancel_navigation()
+    }
+    fn cancel_navigation(&mut self) -> Vec<Value> {
         self.chain = None;
         let navigating = std::mem::take(&mut self.navigating);
         self.cached = None;
@@ -109,6 +171,21 @@ impl Protocol {
         outgoing
     }
     pub fn expire(&mut self) -> Vec<Value> {
+        if self
+            .pick
+            .as_ref()
+            .is_some_and(|pick| pick.started.elapsed() > Duration::from_millis(500))
+        {
+            return self.cancel();
+        }
+        if self.pick.is_none()
+            && !self.navigating
+            && self
+                .preview_until
+                .is_some_and(|until| Instant::now() >= until)
+        {
+            return self.cancel();
+        }
         if self
             .chain
             .as_ref()
@@ -148,7 +225,7 @@ impl Protocol {
         (id, json!([8, CONTROLLER, inner]))
     }
     pub fn motion(&mut self, motion: Motion) -> Vec<Value> {
-        if !self.ready() || motion.is_zero() {
+        if !self.ready() || motion.is_zero() || self.pick.is_some() {
             return vec![];
         }
         self.last_input = Some(Instant::now());
@@ -177,6 +254,7 @@ impl Protocol {
                 model: [0.; 6],
                 extents: [0.; 6],
                 perspective: false,
+                pivot: self.selected_pivot,
             },
             next_affine: [0.; 16],
             next_extents: [0.; 6],
@@ -337,6 +415,37 @@ impl Protocol {
                 if !allowed || !self.ready() {
                     return Ok(self.cancel());
                 }
+                let id = string(a, 1)?;
+                if self
+                    .pick
+                    .as_ref()
+                    .is_some_and(|pick| pick.ray_acks.iter().any(|ack| ack == id))
+                {
+                    if kind == 4 {
+                        return Ok(self.cancel());
+                    }
+                    let mut pick = self.pick.take().unwrap();
+                    pick.ray_acks.retain(|ack| ack != id);
+                    let outgoing = if pick.ray_acks.is_empty() {
+                        let (id, request) = self.rpc("self:read", "hit.lookat", None);
+                        pick.id = id;
+                        pick.step = PickStep::Hit;
+                        vec![request]
+                    } else {
+                        vec![]
+                    };
+                    self.pick = Some(pick);
+                    return Ok(outgoing);
+                }
+                if self.pick.as_ref().is_some_and(|pick| {
+                    !pick.id.is_empty()
+                        && a.get(1).and_then(Value::as_str) == Some(pick.id.as_str())
+                }) {
+                    if kind == 4 {
+                        return Ok(self.cancel());
+                    }
+                    return Ok(self.pick_reply(a.get(2).unwrap_or(&Value::Null)));
+                }
                 let Some(mut chain) = self.chain.take() else {
                     return Ok(vec![]);
                 };
@@ -394,6 +503,88 @@ impl Protocol {
     }
     fn cancel_after_error(&mut self) -> Vec<Value> {
         self.cancel()
+    }
+    fn pick_reply(&mut self, value: &Value) -> Vec<Value> {
+        let mut pick = self.pick.take().unwrap();
+        let request = match pick.step {
+            PickStep::Affine => {
+                let Ok(affine) = array(value) else {
+                    return self.cancel();
+                };
+                pick.affine = affine;
+                pick.step = PickStep::Perspective;
+                self.rpc("self:read", "view.perspective", None)
+            }
+            PickStep::Perspective => {
+                let Some(perspective) = value
+                    .as_bool()
+                    .or_else(|| value.as_f64().filter(|v| v.is_finite()).map(|v| v != 0.))
+                else {
+                    return self.cancel();
+                };
+                pick.perspective = perspective;
+                pick.step = PickStep::Pointer;
+                self.rpc("self:read", "pointer.position", None)
+            }
+            PickStep::Pointer => {
+                let Ok(pointer) = array(value) else {
+                    return self.cancel();
+                };
+                let Ok((origin, direction)) = pointer_ray(pick.affine, pointer, pick.perspective)
+                else {
+                    return self.cancel();
+                };
+                let mut outgoing = Vec::new();
+                for (property, value) in [
+                    ("hit.lookfrom", json!(origin)),
+                    ("hit.direction", json!(direction)),
+                    ("hit.aperture", json!(0.)),
+                    ("hit.selectionOnly", json!(false)),
+                ] {
+                    let (id, request) = self.rpc("self:update", property, Some(value));
+                    pick.ray_acks.push(id);
+                    outgoing.push(request);
+                }
+                pick.id.clear();
+                pick.step = PickStep::Ray;
+                self.pick = Some(pick);
+                return outgoing;
+            }
+            PickStep::Ray => return self.cancel(),
+            PickStep::Hit => {
+                let Ok(point) = array::<3>(value) else {
+                    return self.cancel();
+                };
+                if point.iter().any(|v| v.abs() >= 1e20) {
+                    return self.cancel();
+                }
+                self.selected_pivot = Some(point);
+                self.cached = None;
+                self.pivot_visible = true;
+                self.preview_until = Some(Instant::now() + Duration::from_millis(700));
+                self.transaction_open = true;
+                let mut outgoing = vec![
+                    self.rpc("self:update", "transaction", Some(json!(1))).1,
+                    self.rpc("self:update", "pivot.position", Some(json!(point)))
+                        .1,
+                    self.rpc("self:update", "pivot.visible", Some(json!(true)))
+                        .1,
+                ];
+                let (id, commit) = self.rpc("self:update", "transaction", Some(json!(0)));
+                pick.id = id;
+                pick.step = PickStep::Commit;
+                self.pick = Some(pick);
+                outgoing.push(commit);
+                return outgoing;
+            }
+            PickStep::Commit => {
+                self.transaction_open = false;
+                return vec![];
+            }
+        };
+        pick.id = request.0;
+        self.pick = Some(pick);
+        vec![request.1]
     }
 }
 fn string(a: &[Value], index: usize) -> Result<&str> {
@@ -453,6 +644,9 @@ mod tests {
         reads: usize,
         pivot_position: Option<[f64; 3]>,
         pivot_visible: bool,
+        pointer: [f64; 3],
+        hit: Value,
+        ray: Vec<(String, Value)>,
     }
     impl Default for Client {
         fn default() -> Self {
@@ -463,6 +657,7 @@ mod tests {
                     model: [-1., -1., -1., 1., 1., 1.],
                     extents: [-2., -2., -2., 2., 2., 2.],
                     perspective: false,
+                    pivot: None,
                 },
                 transaction: false,
                 pending_affine: None,
@@ -474,6 +669,9 @@ mod tests {
                 reads: 0,
                 pivot_position: None,
                 pivot_visible: false,
+                pointer: [0.4, 0.2, 9.],
+                hit: json!([0.4, 0.2, 0.]),
+                ray: vec![],
             }
         }
     }
@@ -489,10 +687,15 @@ mod tests {
                     "view.perspective" => json!(self.view.perspective),
                     "view.affine" => json!(self.view.affine),
                     "view.extents" => json!(self.view.extents),
+                    "pointer.position" => json!(self.pointer),
+                    "hit.lookat" => self.hit.clone(),
                     _ => panic!("Unknown read {property}"),
                 }
             } else {
                 match property {
+                    "hit.lookfrom" | "hit.direction" | "hit.aperture" | "hit.selectionOnly" => {
+                        self.ray.push((property.into(), c[5].clone()));
+                    }
                     "motion" => {
                         self.moving = c[5].as_bool().unwrap();
                         if self.moving {
@@ -549,6 +752,152 @@ mod tests {
         Motion {
             roll: value,
             ..Motion::default()
+        }
+    }
+    fn deliver_pick(p: &mut Protocol, client: &mut Client, events: Vec<Value>) {
+        let mut pending: VecDeque<_> = events.into();
+        while let Some(event) = pending.pop_front() {
+            assert!(
+                p.synchronize_source(p.source_generation(), false)
+                    .is_empty()
+            );
+            let reply = client.answer(&event);
+            pending.extend(p.message(&reply, &Settings::default(), true).unwrap());
+        }
+    }
+    #[test]
+    fn double_tap_picks_surface_after_lift_without_moving_camera_and_keeps_center() {
+        let mut p = connected();
+        p.set_context(Some("document/part1"));
+        p.synchronize_source(4, false);
+        let mut client = Client::default();
+        let before = client.view.affine;
+        let events = p.select_pivot();
+        deliver_pick(&mut p, &mut client, events);
+        assert_eq!(
+            client.ray,
+            vec![
+                ("hit.lookfrom".into(), json!([0.4, 0.2, 9.])),
+                ("hit.direction".into(), json!([0., 0., -1.])),
+                ("hit.aperture".into(), json!(0.)),
+                ("hit.selectionOnly".into(), json!(false)),
+            ]
+        );
+        assert_eq!(p.selected_pivot, Some([0.4, 0.2, 0.]));
+        assert_eq!(client.pivot_position, p.selected_pivot);
+        assert!(client.pivot_visible);
+        assert!(!p.picking_pivot());
+        assert_eq!(client.view.affine, before);
+        assert_eq!(client.rendered, 0);
+        assert_eq!(client.starts, 0);
+        p.preview_until = Some(Instant::now() - Duration::from_millis(1));
+        let hide = p.expire();
+        deliver_pick(&mut p, &mut client, hide);
+        assert!(!client.pivot_visible);
+        p.synchronize_source(5, true);
+        let orbit = p.motion(roll(0.1));
+        deliver(&mut p, &mut client, orbit);
+        assert_eq!(client.pivot_position, Some([0.4, 0.2, 0.]));
+        assert_eq!(p.cached.as_ref().unwrap().pivot, p.selected_pivot);
+        assert_eq!(client.rendered, 1);
+        p.cancel();
+        p.set_context(Some("document/part1"));
+        assert!(p.selected_pivot.is_some());
+        p.set_context(Some("document/part2"));
+        assert!(p.selected_pivot.is_none());
+    }
+    #[test]
+    fn empty_invalid_or_failed_hit_keeps_previous_pivot() {
+        for hit in [
+            Value::Null,
+            json!([]),
+            json!([1., 2.]),
+            json!([1e30, 0., 0.]),
+            json!(["bad", 0., 0.]),
+        ] {
+            let mut p = connected();
+            p.selected_pivot = Some([1., 2., 3.]);
+            let mut client = Client {
+                hit,
+                ..Client::default()
+            };
+            let events = p.select_pivot();
+            deliver_pick(&mut p, &mut client, events);
+            assert_eq!(p.selected_pivot, Some([1., 2., 3.]));
+            assert!(!client.pivot_visible);
+            assert_eq!(client.rendered, 0);
+            assert!(!p.picking_pivot());
+        }
+    }
+    #[test]
+    fn hit_waits_for_all_ray_setters_and_aborts_on_error() {
+        let mut p = connected();
+        let mut client = Client::default();
+        let mut events = p.select_pivot();
+        for _ in 0..3 {
+            let reply = client.answer(&events[0]);
+            events = p.message(&reply, &Settings::default(), true).unwrap();
+        }
+        assert_eq!(events.len(), 4);
+        for event in &events[..3] {
+            let reply = client.answer(event);
+            assert!(
+                p.message(&reply, &Settings::default(), true)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        let error = json!([4, events[3][2][1], "failed", "unsupported", null]);
+        assert!(
+            p.message(&error, &Settings::default(), true)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(!p.picking_pivot());
+        assert!(p.selected_pivot.is_none());
+        let late = client.answer(&events[3]);
+        assert!(
+            p.message(&late, &Settings::default(), true)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    #[test]
+    fn timeout_focus_loss_and_new_contact_cancel_pending_pick_and_ignore_late_hit() {
+        for reason in 0..3 {
+            let mut p = connected();
+            p.selected_pivot = Some([1., 2., 3.]);
+            let mut client = Client::default();
+            let mut events = p.select_pivot();
+            // Reach the pending hit read, without answering it.
+            while events[0][2][4] != "hit.lookat" {
+                let mut next = vec![];
+                for event in events {
+                    let reply = client.answer(&event);
+                    next.extend(p.message(&reply, &Settings::default(), true).unwrap());
+                }
+                events = next;
+            }
+            match reason {
+                0 => {
+                    p.pick.as_mut().unwrap().started = Instant::now() - Duration::from_millis(501);
+                    p.expire();
+                }
+                1 => {
+                    p.message(&json!([2,"focus","wss://127.51.68.120/3dconnexion#update",{"focus":false}]), &Settings::default(), false).unwrap();
+                }
+                _ => {
+                    p.synchronize_source(1, true);
+                }
+            }
+            let late = client.answer(&events[0]);
+            assert!(
+                p.message(&late, &Settings::default(), true)
+                    .unwrap()
+                    .is_empty()
+            );
+            assert!(!p.picking_pivot());
+            assert_eq!(p.selected_pivot, Some([1., 2., 3.]));
         }
     }
     #[test]

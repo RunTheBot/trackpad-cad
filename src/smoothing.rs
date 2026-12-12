@@ -31,6 +31,7 @@ impl Smoother {
         let alpha = coefficient(time_constant_ms);
         let mut output = Motion {
             frame_selection: input.frame_selection,
+            set_orbit_point: input.set_orbit_point,
             ..Motion::default()
         };
         macro_rules! axis {
@@ -50,12 +51,28 @@ impl Smoother {
         axis!(orbit_y, alpha);
         axis!(roll, coefficient(roll_ms));
         self.remaining.frame_selection = false;
+        self.remaining.set_orbit_point = false;
         output
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tap_actions_bypass_filtering_and_are_not_repeated() {
+        let mut smoother = Smoother::default();
+        let output = smoother.step(
+            Motion {
+                set_orbit_point: true,
+                ..Motion::default()
+            },
+            0.,
+            40,
+        );
+        assert!(output.set_orbit_point);
+        assert_eq!(output.axes(), [0.; 6]);
+        assert!(smoother.step(Motion::default(), 0.008, 40).is_zero());
+    }
     #[test]
     fn extra_roll_filter_does_not_slow_pan_or_orbit() {
         let mut f = Smoother::default();

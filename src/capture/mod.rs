@@ -90,6 +90,13 @@ impl Sink {
                 contacts,
                 shift,
             });
+            // Tap actions happen on lift, when contacts_down is already false.
+            // Publish them immediately rather than losing them to a later rebase.
+            let mut action = self.engine.take_actions();
+            if !action.is_zero() {
+                action.generation = self.control.generation.load(Ordering::Acquire);
+                let _ = self.tx.send(action);
+            }
         } else {
             self.engine.cancel();
             self.smoother.clear();
@@ -104,16 +111,23 @@ impl Sink {
         {
             self.cancel();
         }
-        let mut motion = if self.control.active.load(Ordering::Acquire)
-            && self.control.contacts_down.load(Ordering::Acquire)
-        {
+        let mut motion = if self.control.active.load(Ordering::Acquire) {
             let raw = self.engine.tick(self.now());
-            self.smoother.step_with_roll(
-                raw,
-                dt,
-                self.control.smoothing_ms.load(Ordering::Relaxed),
-                self.control.roll_smoothing_ms.load(Ordering::Relaxed),
-            )
+            if self.control.contacts_down.load(Ordering::Acquire) {
+                self.smoother.step_with_roll(
+                    raw,
+                    dt,
+                    self.control.smoothing_ms.load(Ordering::Relaxed),
+                    self.control.roll_smoothing_ms.load(Ordering::Relaxed),
+                )
+            } else {
+                self.smoother.clear();
+                Motion {
+                    frame_selection: raw.frame_selection,
+                    set_orbit_point: raw.set_orbit_point,
+                    ..Motion::default()
+                }
+            }
         } else {
             self.engine.cancel();
             self.smoother.clear();
@@ -219,6 +233,36 @@ impl Drop for Capture {
 mod tests {
     use super::*;
     use crate::gesture::Contact;
+    #[test]
+    fn double_tap_action_is_published_on_lift_without_two_contacts() {
+        let (mut sink, mut rx) = sink();
+        let finger = || {
+            vec![Contact {
+                id: 1,
+                x: 30.,
+                y: 30.,
+            }]
+        };
+        sink.sample(finger());
+        sink.tick();
+        sink.sample(vec![]);
+        sink.tick();
+        sink.sample(finger());
+        sink.tick();
+        sink.sample(vec![]);
+        let actions: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
+            .filter(|motion| motion.set_orbit_point)
+            .collect();
+        assert_eq!(actions.len(), 1);
+        assert_eq!(
+            actions[0].generation,
+            sink.control.generation.load(Ordering::Acquire)
+        );
+        assert!(!sink.control.contacts_down.load(Ordering::Acquire));
+        assert_eq!(actions[0].axes(), [0.; 6]);
+        sink.tick();
+        assert!(rx.try_recv().is_err());
+    }
     #[test]
     fn capture_uses_live_roll_recognition_settings() {
         let (mut sink, mut rx) = sink();

@@ -27,10 +27,11 @@ pub struct Motion {
     pub orbit_y: f64,
     pub roll: f64,
     pub frame_selection: bool,
+    pub set_orbit_point: bool,
 }
 impl Motion {
     pub fn is_zero(self) -> bool {
-        self.axes().iter().all(|a| *a == 0.) && !self.frame_selection
+        self.axes().iter().all(|a| *a == 0.) && !self.frame_selection && !self.set_orbit_point
     }
     pub fn axes(self) -> [f64; 6] {
         [
@@ -50,6 +51,7 @@ impl Motion {
         self.orbit_y = (self.orbit_y + other.orbit_y).clamp(-1., 1.);
         self.roll = (self.roll + other.roll).clamp(-1., 1.);
         self.frame_selection |= other.frame_selection;
+        self.set_orbit_point |= other.set_orbit_point;
     }
 }
 
@@ -62,6 +64,7 @@ pub struct Engine {
     down_ms: f64,
     peak: usize,
     tap_ok: bool,
+    last_tap: Option<(f64, Contact)>,
     twist_angle: f64,
     twist_travel: f64,
     twist_other: f64,
@@ -198,11 +201,19 @@ impl Engine {
         if self
             .previous
             .as_ref()
-            .is_some_and(|p| sample.ms < p.ms || sample.ms - p.ms > 80.)
+            .is_some_and(|p| sample.ms < p.ms || (!p.contacts.is_empty() && sample.ms - p.ms > 80.))
         {
             self.cancel();
         }
         let count = sample.contacts.len();
+        if self
+            .previous
+            .as_ref()
+            .is_some_and(|p| p.shift != sample.shift)
+        {
+            self.last_tap = None;
+            self.tap_ok = false;
+        }
         if count > 0 && self.previous.as_ref().is_none_or(|p| p.contacts.is_empty()) {
             self.starts = sample.contacts.clone();
             self.down_ms = sample.ms;
@@ -226,8 +237,23 @@ impl Engine {
                 .is_some_and(|p| !p.contacts.is_empty())
         {
             let frame_selection = self.tap_ok && self.peak == 3 && sample.ms - self.down_ms <= 220.;
+            let mut set_orbit_point = false;
+            if self.tap_ok && self.peak == 1 && !sample.shift && sample.ms - self.down_ms <= 220. {
+                let position = self.starts[0];
+                if self.last_tap.is_some_and(|(ms, previous)| {
+                    sample.ms - ms <= 320. && distance(position, previous) <= 4.
+                }) {
+                    set_orbit_point = true;
+                    self.last_tap = None;
+                } else {
+                    self.last_tap = Some((sample.ms, position));
+                }
+            } else {
+                self.last_tap = None;
+            }
             self.pending = Motion {
                 frame_selection,
+                set_orbit_point,
                 ..Motion::default()
             };
             self.starts.clear();
@@ -284,18 +310,100 @@ impl Engine {
         if self
             .previous
             .as_ref()
-            .is_none_or(|p| !ms.is_finite() || ms < p.ms || ms - p.ms > 80.)
+            .is_none_or(|p| !ms.is_finite() || ms < p.ms)
         {
             self.cancel();
             return Motion::default();
         }
+        if self.last_tap.is_some_and(|(when, _)| ms - when > 320.) {
+            self.last_tap = None;
+        }
+        if self.previous.as_ref().is_some_and(|p| ms - p.ms > 80.) {
+            if self
+                .previous
+                .as_ref()
+                .is_some_and(|p| !p.contacts.is_empty())
+            {
+                self.cancel();
+            } else {
+                self.pending = Motion::default();
+            }
+            return Motion::default();
+        }
         std::mem::take(&mut self.pending)
+    }
+    pub fn take_actions(&mut self) -> Motion {
+        Motion {
+            frame_selection: std::mem::take(&mut self.pending.frame_selection),
+            set_orbit_point: std::mem::take(&mut self.pending.set_orbit_point),
+            ..Motion::default()
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn finger(ms: f64, id: u32, x: f64) -> Sample {
+        Sample {
+            ms,
+            contacts: vec![Contact { id, x, y: 30. }],
+            shift: false,
+        }
+    }
+    fn lift(ms: f64) -> Sample {
+        Sample {
+            ms,
+            contacts: vec![],
+            shift: false,
+        }
+    }
+    #[test]
+    fn single_finger_double_tap_survives_idle_ticks_and_fires_once_on_second_lift() {
+        let mut e = Engine::default();
+        e.feed(finger(0., 1, 30.));
+        e.feed(lift(30.));
+        assert!(e.tick(35.).is_zero());
+        assert!(e.tick(140.).is_zero());
+        e.feed(finger(180., 9, 31.));
+        assert!(e.tick(185.).is_zero());
+        e.feed(lift(210.));
+        let action = e.tick(215.);
+        assert!(action.set_orbit_point);
+        assert_eq!(action.axes(), [0.; 6]);
+        assert!(e.tick(220.).is_zero());
+        e.feed(finger(250., 10, 30.));
+        e.feed(lift(280.));
+        assert!(e.tick(281.).is_zero(), "A third tap starts a new pair");
+    }
+    #[test]
+    fn dragging_multi_finger_taps_distance_timeout_and_cancel_do_not_set_pivot() {
+        for case in ["drag", "multi", "far", "timeout", "cancel"] {
+            let mut e = Engine::default();
+            e.feed(finger(0., 1, 30.));
+            e.feed(lift(30.));
+            e.tick(31.);
+            if case == "cancel" {
+                e.cancel();
+            }
+            let start = if case == "timeout" { 400. } else { 160. };
+            e.feed(finger(start, 2, if case == "far" { 40. } else { 30. }));
+            if case == "drag" {
+                e.feed(finger(start + 10., 2, 33.));
+            }
+            if case == "multi" {
+                let mut second = finger(start + 10., 2, 30.);
+                second.contacts.push(Contact {
+                    id: 3,
+                    x: 50.,
+                    y: 30.,
+                });
+                e.feed(second);
+            }
+            e.feed(lift(start + 30.));
+            assert!(!e.tick(start + 31.).set_orbit_point, "{case}");
+        }
+    }
     fn transform(ms: f64, translation: f64, angle: f64, span: f64, shift: bool) -> Sample {
         let x = span / 2. * angle.cos();
         let y = span / 2. * angle.sin();

@@ -40,6 +40,7 @@ The app opens a native desktop window built with [Rune](https://github.com/anoma
 | Shift + two-finger translation | Pan |
 | Pinch | Zoom |
 | Twist two fingers | Roll around the screen normal |
+| One-finger double tap | Set the orbit point to the surface under the cursor |
 
 Moving into toolbars, blurring the tab, hiding the page, losing the helper connection, or pausing navigation stops routing. The helper suppresses duplicate browser scroll/zoom only while the native app is ready and owns the active canvas. Motion settings preview immediately; **Save preferences** persists them.
 
@@ -77,7 +78,9 @@ trackpad-cad --device /dev/input/eventN
 
 The app auto-detects a readable calibrated touchpad if no device is specified. Grant read access to that particular touchpad device using your distribution's device-access mechanism, then use **Retry trackpad capture**. The app never changes device permissions or global OS gesture settings. OS gestures assigned to three or four fingers remain OS gestures.
 
-These are implemented adapters, not a claim of end-to-end verification on hardware that was unavailable here. Safari is not packaged with a helper. This version targets Onshape; the old native-CAD virtual HID output path is not included. Three-finger taps are recognized in the engine, but frame-selection output and double-tap pivot are not connected in this rewrite.
+These are implemented adapters, not a claim of end-to-end verification on hardware that was unavailable here. Safari is not packaged with a helper. This version targets Onshape; the old native-CAD virtual HID output path is not included. Three-finger taps are recognized in the engine, but frame-selection output is not connected in this rewrite.
+
+Double-tap with one finger while hovering over a model surface to set the orbit point. The native orbit dot briefly shows the picked point; subsequent orbit and roll use that point. Empty-space taps keep the previous point. The selection persists between gestures and resets when switching documents/model tabs or reconnecting the navigation client.
 
 ## Settings and migration
 

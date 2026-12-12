@@ -53,6 +53,150 @@ fn camera_read(property: &str) -> Value {
 }
 
 #[tokio::test]
+async fn released_double_tap_selects_surface_and_next_orbit_uses_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = App::new(Store::open(directory.path(), None).unwrap(), true);
+    app.enabled.store(true, Ordering::Release);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let routes = router(app.clone());
+    let server = tokio::spawn(async move {
+        axum::serve(listener, routes).await.unwrap();
+    });
+    let tab = "0123456789abcdef0123456789abcdef";
+    let mut page = connect(port, &format!("/page?tab={tab}"), "https://cad.onshape.com")
+        .await
+        .unwrap();
+    receive(&mut page).await;
+    send(&mut page, json!({"active":true,"sdk":true,"shift":false,"url":"https://cad.onshape.com/documents/test"})).await;
+    let mut socket = connect(port, &format!("/3dx?tab={tab}"), "https://cad.onshape.com")
+        .await
+        .unwrap();
+    receive(&mut socket).await;
+    send(
+        &mut socket,
+        json!([2, "mouse", "3dx_rpc:create", "3dconnexion:3dmouse"]),
+    )
+    .await;
+    receive(&mut socket).await;
+    send(&mut socket, json!([2,"controller","3dx_rpc:create","3dconnexion:3dcontroller","mouse0",{"name":"Onshape"}])).await;
+    receive(&mut socket).await;
+    send(
+        &mut socket,
+        json!([5, "wss://127.51.68.120/3dconnexion3dcontroller/controller0"]),
+    )
+    .await;
+    send(
+        &mut socket,
+        json!([2,"ready","wss://127.51.68.120/3dconnexion#update",{"focus":true}]),
+    )
+    .await;
+    assert_eq!(receive(&mut socket).await[1], "ready");
+    assert!(!app.control.contacts_down.load(Ordering::Acquire));
+    app.motions
+        .send(Motion {
+            generation: app.control.generation.load(Ordering::Acquire),
+            set_orbit_point: true,
+            ..Motion::default()
+        })
+        .unwrap();
+    let point = json!([0.7, 0.3, 0.]);
+    let mut ray_writes = 0;
+    let mut marker = false;
+    loop {
+        let event = receive(&mut socket).await;
+        let call = &event[2];
+        let property = call[4].as_str().unwrap();
+        let read = call[2] == "self:read";
+        let result = if read {
+            match property {
+                "pointer.position" => json!([0.7, 0.3, 9.]),
+                "hit.lookat" => {
+                    assert_eq!(ray_writes, 4);
+                    point.clone()
+                }
+                _ => camera_read(property),
+            }
+        } else {
+            match property {
+                "hit.lookfrom" => {
+                    ray_writes += 1;
+                    assert_eq!(call[5], json!([0.7, 0.3, 9.]));
+                }
+                "hit.direction" => {
+                    ray_writes += 1;
+                    assert_eq!(call[5], json!([0., 0., -1.]));
+                }
+                "hit.aperture" | "hit.selectionOnly" => ray_writes += 1,
+                "pivot.position" => assert_eq!(call[5], point),
+                "pivot.visible" => marker = call[5].as_bool().unwrap(),
+                "transaction" => {}
+                _ => panic!("Double tap must not move the camera: {property}"),
+            }
+            Value::Null
+        };
+        send(&mut socket, json!([3, call[1], result])).await;
+        if !read && property == "transaction" && call[5] == 0 {
+            break;
+        }
+    }
+    assert!(marker);
+    // A round trip ensures the marker's commit was processed before a new contact generation.
+    send(
+        &mut socket,
+        json!([2,"picked","wss://127.51.68.120/3dconnexion#update",{"focus":true}]),
+    )
+    .await;
+    assert_eq!(receive(&mut socket).await[1], "picked");
+    app.control.contacts_down.store(true, Ordering::Release);
+    let generation = app.control.generation.fetch_add(1, Ordering::AcqRel) + 1;
+    app.motions
+        .send(Motion {
+            generation,
+            roll: 0.1,
+            ..Motion::default()
+        })
+        .unwrap();
+    let mut selected_marker = false;
+    let mut camera_written = false;
+    loop {
+        let event = receive(&mut socket).await;
+        let call = &event[2];
+        let property = call[4].as_str().unwrap();
+        let read = call[2] == "self:read";
+        if !read && property == "pivot.position" {
+            assert_eq!(call[5], point);
+            selected_marker = true;
+        }
+        if !read && property == "view.affine" {
+            assert!(selected_marker);
+            camera_written = true;
+            let affine: [f64; 16] = serde_json::from_value(call[5].clone()).unwrap();
+            let camera = glam::DMat4::from_cols_array(&affine);
+            let screen = camera
+                .inverse()
+                .transform_point3(glam::DVec3::new(0.7, 0.3, 0.));
+            assert!((screen - glam::DVec3::new(0.7, 0.3, -10.)).length() < 1e-10);
+        }
+        let result = if read {
+            camera_read(property)
+        } else {
+            Value::Null
+        };
+        send(&mut socket, json!([3, call[1], result])).await;
+        if camera_written && !read && property == "transaction" && call[5] == 0 {
+            break;
+        }
+    }
+    assert!(selected_marker);
+    assert!(camera_written);
+    page.close(None).await.unwrap();
+    socket.close(None).await.unwrap();
+    app.shutdown();
+    server.abort();
+}
+
+#[tokio::test]
 async fn native_roll_reaches_camera_and_canvas_loss_stops_it() {
     let directory = tempfile::tempdir().unwrap();
     let app = App::new(Store::open(directory.path(), None).unwrap(), true);
