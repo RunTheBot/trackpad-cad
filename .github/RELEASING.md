@@ -35,6 +35,11 @@ Run **Build release packages** from the desired workflow branch, enter an existi
 version tag, and leave **Publish** unchecked to keep a new release as a draft.
 Select **Publish** to publish it after successful uploads. Rebuilding an existing
 release preserves its current publication status unless publication is selected.
+To repair one platform without recompiling successful platforms, select that
+**Platform** and provide the previous **reuse_run_id**. The workflow verifies the
+previous run built the same tag commit, reuses its successful package artifacts,
+and requires all three platform archives before publishing. Compiled release
+dependencies are cached even when a later packaging step fails.
 Rebuilds of an already public release replace its assets in place; GitHub asset
 uploads are not atomic. Use a new version tag for normal releases.
 

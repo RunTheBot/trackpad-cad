@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { createWindowsZip } from './windows-archive.mjs';
 
 const platforms = {
   'windows-x64': { host: 'win32', target: 'x86_64-pc-windows-msvc' },
@@ -121,7 +122,7 @@ async function pack(tag, name, target, metadataFile, output, docs) {
     run('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', stage, path.join(out, `${base}.zip`)]);
   } else if (platform.host === 'win32') {
     await copy(binary, path.join(stage, 'trackpad-cad.exe'));
-    run('tar', ['-a', '-cf', path.join(out, `${base}.zip`), '-C', out, base]);
+    createWindowsZip(out, base);
   } else {
     const executable = path.join(stage, 'trackpad-cad');
     await copy(binary, executable);

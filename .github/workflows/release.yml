@@ -10,6 +10,14 @@ on:
         description: Publish the release after all packages and checksums are uploaded
         type: boolean
         default: false
+      platform:
+        description: Platform to rebuild (all by default)
+        type: choice
+        options: [all, windows-x64, linux-x64, macos-arm64]
+        default: all
+      reuse_run_id:
+        description: Optional previous run with successful packages from the same tag commit
+        type: string
   push:
     tags: ['v*']
 
@@ -19,6 +27,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   prepare:
@@ -26,8 +35,10 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.source.outputs.sha }}
+      matrix: ${{ steps.source.outputs.matrix }}
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      RELEASE_PLATFORM: ${{ inputs.platform || 'all' }}
     steps:
       - name: Check out exact release tag
         uses: actions/checkout@v4
@@ -47,8 +58,26 @@ jobs:
             if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag)) throw new Error("Invalid release tag");
             const version = fs.readFileSync("Cargo.toml", "utf8").match(/^version\s*=\s*"([^"]+)"/m)?.[1];
             if (version !== tag.slice(1)) throw new Error("Release tag does not match Cargo package version");
+            const platforms = [
+              {os: "windows-latest", target: "x86_64-pc-windows-msvc", platform: "windows-x64", jobs: 4},
+              {os: "ubuntu-22.04", target: "x86_64-unknown-linux-gnu", platform: "linux-x64", jobs: 4},
+              {os: "macos-15", target: "aarch64-apple-darwin", platform: "macos-arm64", jobs: 2},
+            ];
+            const include = platforms.filter(p => process.env.RELEASE_PLATFORM === "all" || p.platform === process.env.RELEASE_PLATFORM);
+            if (!include.length) throw new Error("Invalid release platform");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `matrix=${JSON.stringify({include})}\n`);
           '
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Validate reused packages match the tag commit
+        if: inputs.reuse_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REUSE_RUN_ID: ${{ inputs.reuse_run_id }}
+        shell: bash
+        run: |
+          [[ "$REUSE_RUN_ID" =~ ^[0-9]+$ ]]
+          previous_sha=$(gh run view "$REUSE_RUN_ID" --repo "$GITHUB_REPOSITORY" --json headSha --jq .headSha)
+          test "$previous_sha" = "$(git rev-parse HEAD)"
       - name: Test tagged browser helper
         run: node --test tests/helper.test.cjs
 
@@ -57,20 +86,7 @@ jobs:
     needs: prepare
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            platform: windows-x64
-            jobs: 4
-          - os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            platform: linux-x64
-            jobs: 4
-          - os: macos-15
-            target: aarch64-apple-darwin
-            platform: macos-arm64
-            jobs: 2
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
@@ -107,7 +123,11 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: source -> target
-          shared-key: native-${{ matrix.target }}
+          shared-key: release-${{ matrix.target }}
+          cache-on-failure: true
+      - name: Test Windows ZIP packaging
+        if: runner.os == 'Windows'
+        run: node --test ../tooling/tests/windows-archive.test.mjs
       - name: Build optimized executable
         run: cargo build --locked --release --target '${{ matrix.target }}'
       - name: Verify executable and package it
@@ -131,6 +151,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
@@ -151,6 +172,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Reuse successful packages from the validated previous run
+        if: inputs.reuse_run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.reuse_run_id }}
+          pattern: release-*
+          merge-multiple: true
+          path: packages
       - uses: actions/download-artifact@v4
         with:
           pattern: release-*
