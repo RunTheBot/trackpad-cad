@@ -626,7 +626,8 @@ pub fn run(app: Arc<App>, background: bool) -> anyhow::Result<()> {
         .cpu_first(CpuFirst::Only)
         .args(Vec::<String>::new())
         .keep_running()
-        .release_gpu_when_closed()
+        // Retain the CPU window for reopening. Rune's release_gpu_when_closed clears
+        // built_ids without invalidating its generation; a pending hidden poll then panics.
         .on_close(|s: &mut Desktop, tx| {
             if !crate::tray::host_shown(&s.tray) {
                 tx.quit();

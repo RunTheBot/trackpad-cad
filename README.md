@@ -8,11 +8,11 @@ A Rust rewrite of TrackPad CAD, focused on native trackpad navigation in Onshape
 
 Download the package for your computer from [Releases](https://github.com/RunTheBot/trackpad-cad/releases):
 
-| Platform | Package | Launch after extracting |
-| --- | --- | --- |
-| Windows x64 | `windows-x64.zip` | `trackpad-cad.exe` |
-| Linux x64 | `linux-x64.tar.gz` | `./trackpad-cad` |
-| macOS Apple Silicon | `macos-arm64.zip` | `TrackPad CAD.app` |
+| Platform | Package | Launch after extracting | Testing status |
+| --- | --- | --- | --- |
+| Windows x64 | `windows-x64.zip` | `trackpad-cad.exe` | Automated tests passed |
+| Linux x64 | `linux-x64.tar.gz` | `./trackpad-cad` | **Untested on hardware** |
+| macOS Apple Silicon | `macos-arm64.zip` | `TrackPad CAD.app` | **Untested on hardware** |
 
 Each archive includes the browser helper in `extension`. macOS packages are ad-hoc signed and are not Apple-notarized. Linux packages are built on Ubuntu 22.04; a desktop with the required Wayland/X11 runtime libraries and read access to the touchpad is needed. Native capture on Linux and macOS remains experimental pending physical-device testing.
 
@@ -99,9 +99,9 @@ Replay prints semantic motion frames without accessing input hardware or connect
 
 `ui-preview` renders the actual Rune interface to PNG with temporary preferences and no capture or bridge service. `--tree` writes its element tree; `--page` selects `motion`, `roll`, `connection`, or `advanced`. It is included in debug builds; use `--features ui-tooling` to include it in an optimized build. UI tests drive the same Rune controls to verify live previews, saving, navigation toggles, and reset behavior. Rune and its required renderer, text, and windowing forks are pinned to the same revision in `Cargo.toml` and `Cargo.lock`.
 
-The **Build release packages** workflow builds and tests an existing release tag on Windows x64, Linux x64, and macOS Apple Silicon. Intel Mac packages are no longer built. It bundles each executable with the browser helper, app icon, and dependency notices, attaches the archives to that release, and updates checksums for all downloads. It can be started manually for an existing tag and runs when releases are published.
+The **Build release packages** workflow builds and smoke-checks an existing release tag on Windows x64, Linux x64, and macOS Apple Silicon. Intel Mac packages are no longer built. It bundles each executable with the browser helper, app icon, and dependency notices, then publishes the release after all archives and checksums are uploaded. Pushing a version tag starts packaging; it can also be started manually for an existing tag. See [.github/RELEASING.md](.github/RELEASING.md).
 
-CI caches Cargo downloads and compiled targets per platform and dependency graph. Normal checks compile only the development profile; optimized builds run in the release workflow. Production builds omit the unused studio widgets and opt-in UI tooling, and use parallel code generation without cross-crate LTO to reduce link time. The settings window uses Rune's CPU renderer, avoiding GPU/shader startup work and releasing window resources when closed.
+Full cross-platform CI checks run automatically only when a version tag is pushed (`v2.1.0`, `v2.1.1`, etc.), or when requested manually. Ordinary commits and pull requests do not trigger the expensive platform checks. Release packaging compiles each platform's optimized executable for every version; it does not compile the test profile again. CI caches Cargo downloads and compiled targets per platform and dependency graph. Production builds omit the unused studio widgets and opt-in UI tooling, and use parallel code generation without cross-crate LTO to reduce link time. The settings window uses Rune's CPU renderer, avoiding GPU/shader startup work. Closing settings hides the window and retains its UI state for reopening.
 
 Editable icons live in `assets/icon.svg` and `assets/tray.svg`. Their PNG, ICO and ICNS exports are checked in, so Rust builds need no asset toolchain. To regenerate them after editing: `npm ci` then `npm run icons`. Node is only needed for regeneration and release packaging, not to run the desktop app. On Linux, the archive includes a desktop entry and PNG: install the executable on your PATH, the entry under `~/.local/share/applications/`, and the PNG under `~/.local/share/icons/hicolor/256x256/apps/` for launcher integration.
 

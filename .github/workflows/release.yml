@@ -4,18 +4,57 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag to build
+        description: Existing version tag to build
         required: true
-        default: v2.1.0
-  release:
-    types: [published]
+      publish:
+        description: Publish the release after all packages and checksums are uploaded
+        type: boolean
+        default: false
+  push:
+    tags: ['v*']
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
+  prepare:
+    name: Resolve and validate tagged source
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Check out exact release tag
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate version and resolve source commit
+        id: source
+        shell: bash
+        run: |
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const tag = process.env.RELEASE_TAG;
+            if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag)) throw new Error("Invalid release tag");
+            const version = fs.readFileSync("Cargo.toml", "utf8").match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+            if (version !== tag.slice(1)) throw new Error("Release tag does not match Cargo package version");
+          '
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Test tagged browser helper
+        run: node --test tests/helper.test.cjs
+
   build:
     name: Package ${{ matrix.platform }}
+    needs: prepare
     strategy:
       fail-fast: false
       matrix:
@@ -34,7 +73,7 @@ jobs:
             jobs: 2
     runs-on: ${{ matrix.os }}
     env:
-      RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
       CARGO_BUILD_JOBS: ${{ matrix.jobs }}
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
@@ -46,9 +85,12 @@ jobs:
       - name: Check out exact release source
         uses: actions/checkout@v4
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: ${{ needs.prepare.outputs.sha }}
           path: source
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Check out packaging tools
         uses: actions/checkout@v4
         with:
@@ -66,8 +108,6 @@ jobs:
         with:
           workspaces: source -> target
           shared-key: native-${{ matrix.target }}
-      - name: Test tagged source
-        run: cargo test --locked --all-targets --target '${{ matrix.target }}'
       - name: Build optimized executable
         run: cargo build --locked --release --target '${{ matrix.target }}'
       - name: Verify executable and package it
@@ -76,7 +116,7 @@ jobs:
           RELEASE_TARGET: ${{ matrix.target }}
         run: |
           cargo metadata --locked --format-version 1 --filter-platform "$RELEASE_TARGET" > target/release-metadata.json
-          node ../tooling/scripts/package-release.mjs package "$RELEASE_TAG" "$RELEASE_PLATFORM" "$RELEASE_TARGET" target/release-metadata.json dist ../tooling
+          node ../tooling/scripts/package-release.mjs package "$RELEASE_TAG" "$RELEASE_PLATFORM" "$RELEASE_TARGET" target/release-metadata.json dist .
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.platform }}
@@ -86,42 +126,71 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: Attach packages and update checksums
-    needs: build
+    name: Upload complete release and optionally publish
+    needs: [prepare, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
-      RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out tagged browser helper
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          path: source
+          persist-credentials: false
+      - name: Check out packaging tools
+        uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+          path: tooling
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - uses: actions/download-artifact@v4
         with:
           pattern: release-*
           merge-multiple: true
           path: packages
-      - name: Upload verified platform packages
+      - name: Verify platform packages and package tagged browser helper
         shell: bash
         run: |
-          gh release view "$RELEASE_TAG"
           shopt -s nullglob
           assets=(packages/*.zip packages/*.tar.gz)
           test "${#assets[@]}" -eq 3
-          gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
-      - name: Package browser helper
+          version=$(node -p "require('./source/extension/manifest.json').version")
+          (cd source/extension && zip -r "../../packages/trackpad-cad-extension-v$version.zip" .)
+      - name: Create draft if release does not exist
         shell: bash
         run: |
-          version=$(node -p "require('./extension/manifest.json').version")
-          zip -r "packages/trackpad-cad-extension-v$version.zip" extension
-          gh release upload "$RELEASE_TAG" "packages/trackpad-cad-extension-v$version.zip" --clobber
+          if ! gh release view "$RELEASE_TAG"; then
+            flags=()
+            if [[ "$RELEASE_TAG" == *-* ]]; then flags+=(--prerelease); fi
+            notes="source/.github/releases/$RELEASE_TAG.md"
+            if [[ -f "$notes" ]]; then
+              gh release create "$RELEASE_TAG" --verify-tag --draft --title "$RELEASE_TAG" --notes-file "$notes" "${flags[@]}"
+            else
+              gh release create "$RELEASE_TAG" --verify-tag --draft --title "$RELEASE_TAG" --generate-notes "${flags[@]}"
+            fi
+          fi
+      - name: Upload verified archives
+        shell: bash
+        run: |
+          shopt -s nullglob
+          assets=(packages/*.zip packages/*.tar.gz)
+          test "${#assets[@]}" -eq 4
+          gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
       - name: Refresh checksums for all release downloads
         shell: bash
         run: |
           gh release download "$RELEASE_TAG" --pattern '*.zip' --pattern '*.tar.gz' --dir downloaded
-          node scripts/package-release.mjs checksums downloaded SHA256SUMS.txt
+          node tooling/scripts/package-release.mjs checksums downloaded SHA256SUMS.txt
           gh release upload "$RELEASE_TAG" SHA256SUMS.txt --clobber
+      - name: Publish complete release
+        if: github.event_name == 'push' || inputs.publish
+        shell: bash
+        run: gh release edit "$RELEASE_TAG" --draft=false
