@@ -11,8 +11,8 @@ Download the package for your computer from [Releases](https://github.com/RunThe
 | Platform | Package | Launch after extracting | Testing status |
 | --- | --- | --- | --- |
 | Windows x64 | `windows-x64.zip` | `trackpad-cad.exe` | Automated tests passed |
-| Linux x64 | `linux-x64.tar.gz` | `./trackpad-cad` | **Untested on hardware** |
-| macOS Apple Silicon | `macos-arm64.zip` | `TrackPad CAD.app` | **Untested on hardware** |
+| Linux x64 | `linux-x64.tar.gz` | `./trackpad-cad` | **UX is Awful, Manual device selection required 2.1.0 Untested** |
+| macOS Apple Silicon | `macos-arm64.zip` | `TrackPad CAD.app` | **2.0.0 Tested 2.1.0 Untested** |
 
 Each archive includes the browser helper in `extension`. macOS packages are ad-hoc signed and are not Apple-notarized. Linux packages are built on Ubuntu 22.04; a desktop with the required Wayland/X11 runtime libraries and read access to the touchpad is needed. Native capture on Linux and macOS remains experimental pending physical-device testing.
 
