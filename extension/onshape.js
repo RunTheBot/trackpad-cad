@@ -11,6 +11,7 @@
   let page = null, retry = 0, delay = 250, suspended = false;
   let hovered = null, pointer = null, shift = false, lastState = '';
   let controlDown = null, lastControl = null;
+  let controlShift = false, lastControlShift = false;
   const resetControl = () => { controlDown = null; lastControl = null; };
   const canvas = () => document.querySelector('canvas#canvas');
   const driverUrl = value => {
@@ -104,16 +105,17 @@
   window.addEventListener('pageshow', () => { suspended = false; wake(); });
   for (const name of ['keydown', 'keyup']) document.addEventListener(name, event => {
     const typing = event.target?.closest?.('input,textarea,select,[contenteditable="true"]');
-    if (!event.isTrusted || typing || !active() || !controls.enabled || !sdkSockets.size || event.altKey || event.metaKey || event.shiftKey) resetControl();
+    if (!event.isTrusted || typing || !active() || !controls.enabled || !sdkSockets.size || event.altKey || event.metaKey) resetControl();
     else if (event.key === 'Control') {
-      if (name === 'keydown' && !event.repeat && controlDown === null) controlDown = event.timeStamp;
+      if (name === 'keydown' && !event.repeat && controlDown === null) { controlDown = event.timeStamp; controlShift = event.shiftKey === true; }
       if (name === 'keyup') {
         const now = event.timeStamp;
-        if (controlDown !== null && now >= controlDown && now - controlDown <= 250 && !event.ctrlKey) {
-          if (lastControl !== null && now >= lastControl && now - lastControl <= 350) {
+        if (controlDown !== null && now >= controlDown && now - controlDown <= 250 && !event.ctrlKey && (event.shiftKey === true) === controlShift) {
+          if (lastControl !== null && now >= lastControl && now - lastControl <= 350 && lastControlShift === controlShift) {
+            const kind = controlShift ? 'autoRotationCenter' : 'setOrbitPoint';
             resetControl();
-            if (page?.readyState === NativeWebSocket.OPEN) page.send(JSON.stringify({ kind: 'setOrbitPoint' }));
-          } else { lastControl = now; controlDown = null; }
+            if (page?.readyState === NativeWebSocket.OPEN) page.send(JSON.stringify({ kind }));
+          } else { lastControl = now; lastControlShift = controlShift; controlDown = null; }
         } else resetControl();
       }
     } else if (name === 'keydown') resetControl();

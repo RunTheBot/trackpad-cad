@@ -15,7 +15,7 @@ function harness(platform='Linux x86_64'){
   const canvas=()=>({isConnected:true,matches:()=>true,getBoundingClientRect:()=>({left:100,top:50,width:800,height:600})});
   let current=canvas(),under=current,focused=true;
   const document={...listeners(),visibilityState:'visible',hasFocus:()=>focused,querySelector:()=>current,elementFromPoint:()=>under,
-    documentElement:{appendChild(element){elements.push(element);}},createElement(){return {style:{},setAttribute(){},remove(){this.removed=true;}};}};
+    documentElement:{appendChild(element){elements.push(element);}},createElement(tagName){return {...listeners(),tagName,style:{},setAttribute(){},remove(){this.removed=true;}};}};
   const context={...listeners(),document,navigator:{platform},location:{href:'https://cad.onshape.com/documents/example'},crypto:webcrypto,WebSocket:Socket,XMLHttpRequest:Xhr,URL,Request,EventTarget,Event,MessageEvent,DOMException,CloseEvent:class extends Event{constructor(name,options){super(name);Object.assign(this,options);}},
     fetch:(...args)=>{fetches.push(args);return Promise.resolve({ok:true});},MutationObserver:class{constructor(fn){observers.push(fn);}observe(){}},
     setTimeout:fn=>{timers.push(fn);return timers.length;},clearTimeout(){},cancelAnimationFrame(){},requestAnimationFrame:fn=>{timers.push(fn);return timers.length;}};
@@ -155,6 +155,17 @@ test('Control shortcuts, long holds, typing, focus loss, repeats and untrusted k
   }
 });
 
+test('Shift plus double Control resumes Auto without picking a point or opening settings', () => {
+  const h = harness(); h.ready(); h.driver();
+  const key = (name, timeStamp, shiftKey=true) => h.document.emit(name, {key:'Control',isTrusted:true,
+    timeStamp,shiftKey,ctrlKey:name==='keydown',target:{closest:()=>null}});
+  key('keydown',0); key('keyup',20); key('keydown',120); key('keyup',140);
+  assert.equal(h.sockets[0].sent.filter(s=>JSON.parse(s).kind==='autoRotationCenter').length,1);
+  assert.equal(h.sockets[0].sent.filter(s=>JSON.parse(s).kind==='setOrbitPoint').length,0);
+  key('keydown',200,false); key('keyup',220,false); key('keydown',260,true); key('keyup',280,true);
+  assert.equal(h.sockets[0].sent.filter(s=>JSON.parse(s).kind==='autoRotationCenter').length,1, 'Mixed modifiers must not form a shortcut');
+});
+
 test('helper draws a projected dot despite the SDK visibility no-op without extra bridge traffic', () => {
   const {h, driver, camera, update, flush} = markerFixture();
   update('pivot.position', [0.4, 0.2, 0]);
@@ -164,8 +175,8 @@ test('helper draws a projected dot despite the SDK visibility no-op without extr
   flush();
   assert.equal(driver.socket.sent.length, before, 'Local camera queries must not enter the bridge');
   assert.deepEqual(camera.reads, ['view.affine', 'view.perspective', 'view.extents']);
-  assert.equal(h.elements.length, 1);
-  const dot = h.elements[0];
+  assert.equal(h.elements.filter(e=>e.tagName==='div').length, 1);
+  const dot = h.elements.find(e=>e.tagName==='div');
   assert.equal(dot.style.display, 'block');
   assert.equal(dot.style.left, '580px');
   assert.equal(dot.style.top, '320px');
@@ -184,7 +195,7 @@ test('marker uses perspective projection and hides offscreen, behind camera and 
   const {h, camera, show} = markerFixture();
   camera.perspective = true; camera.bounds = [-1,-1,1,1,1,100];
   show([1, 0.5, 0]);
-  const dot = h.elements[0];
+  const dot = h.elements.find(e=>e.tagName==='div');
   assert.equal(dot.style.left, '540px'); assert.equal(dot.style.top, '335px');
   assert.ok(camera.reads.includes('view.frustum'));
   for (const point of [[100,0,0], [0,0,11], null, [0,'bad',0]]) {
@@ -194,7 +205,7 @@ test('marker uses perspective projection and hides offscreen, behind camera and 
 
 test('Show orbit point setting hides immediately and preserves point selection when reenabled', () => {
   const {h, camera, show, flush} = markerFixture();
-  show([0.4, 0.2, 0]); const dot = h.elements[0];
+  show([0.4, 0.2, 0]); const dot = h.elements.find(e=>e.tagName==='div');
   const settings = showOrbitPoint => h.sockets[0].emit('message', {
     data: JSON.stringify({kind:'settings', enabled:true, captureReady:true, toggleKey:'F8', showOrbitPoint})
   });
@@ -210,7 +221,7 @@ test('Show orbit point setting hides immediately and preserves point selection w
 
 test('disconnect and late local replies never redraw a stale dot or enter reconnect queue', () => {
   const {h, driver, camera, show, flush} = markerFixture();
-  show([0,0,0]); const dot = h.elements[0];
+  show([0,0,0]); const dot = h.elements.find(e=>e.tagName==='div');
   camera.defer = true; h.context.emit('resize'); flush();
   assert.equal(camera.replies.length, 1);
   driver.socket.close(); assert.equal(dot.style.display, 'none');
@@ -221,7 +232,7 @@ test('disconnect and late local replies never redraw a stale dot or enter reconn
 
 test('canvas replacement and resizing reproject the dot and socket close disposes it', () => {
   const {h, driver, show, flush} = markerFixture();
-  show([0,0,0]); const dot = h.elements[0];
+  show([0,0,0]); const dot = h.elements.find(e=>e.tagName==='div');
   h.replaceCanvas(); h.context.emit('resize'); flush();
   assert.equal(dot.style.display, 'block');
   driver.close(); assert.equal(dot.removed, true);

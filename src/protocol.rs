@@ -68,6 +68,7 @@ pub struct Protocol {
     selected_pivot: Option<[f64; 3]>,
     preview_until: Option<Instant>,
     context: Option<String>,
+    manual_pivot_selected: bool,
 }
 impl Protocol {
     pub fn synchronize_source(&mut self, generation: u64, contacts_down: bool) -> Vec<Value> {
@@ -116,10 +117,15 @@ impl Protocol {
     }
     pub fn configure(&mut self, settings: &Settings) {
         if settings.auto_rotation_center != self.current_settings.auto_rotation_center {
-            self.selected_pivot = None;
+            if settings.auto_rotation_center {
+                self.selected_pivot = None;
+            }
             self.cached = None;
         }
         self.current_settings = settings.clone();
+    }
+    pub fn take_manual_pivot_selected(&mut self) -> bool {
+        std::mem::take(&mut self.manual_pivot_selected)
     }
     pub fn welcome() -> Value {
         json!([
@@ -584,6 +590,7 @@ impl Protocol {
                     return self.cancel();
                 }
                 self.selected_pivot = Some(point);
+                self.manual_pivot_selected = true;
                 self.cached = None;
                 self.pivot_visible = true;
                 self.preview_until = Some(Instant::now() + Duration::from_millis(700));

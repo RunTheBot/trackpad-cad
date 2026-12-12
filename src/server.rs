@@ -143,7 +143,7 @@ impl App {
     fn page_settings(&self) -> Value {
         let settings = self.settings.read().unwrap();
         let ready = self.capture.lock().unwrap().status.lock().unwrap().running;
-        json!({"kind":"settings","enabled":self.enabled.load(Ordering::Acquire),"toggleKey":settings.toggle_key,"captureReady":ready,"showOrbitPoint":settings.show_orbit_point})
+        json!({"kind":"settings","enabled":self.enabled.load(Ordering::Acquire),"toggleKey":settings.toggle_key,"captureReady":ready,"showOrbitPoint":settings.show_orbit_point,"autoRotationCenter":settings.auto_rotation_center})
     }
     pub fn shutdown(&self) {
         self.enabled.store(false, Ordering::Release);
@@ -376,6 +376,12 @@ async fn page_connection(app: Arc<App>, tab: String, mut socket: WebSocket) {
                             let _=app.motions.send(Motion {set_orbit_point:true,generation:app.control.generation.load(Ordering::Acquire),..Motion::default()});
                         }
                     }
+                    else if value.get("kind").and_then(Value::as_str)==Some("autoRotationCenter") {
+                        if app.allowed(&tab) {
+                            app.settings.write().unwrap().auto_rotation_center=true;
+                            app.changed();
+                        }
+                    }
                     else if let Ok(page)=serde_json::from_value::<Page>(value){app.pages.lock().unwrap().insert(tab.clone(),page);app.changed();}
                 },
                 Some(Ok(Message::Pong(_)))=>last_seen=std::time::Instant::now(),
@@ -437,6 +443,15 @@ async fn driver_connection(app: Arc<App>, tab: String, socket: WebSocket) {
             _=changes.changed()=>{protocol.configure(&app.settings.read().unwrap());synchronize_source(&app,&tab,&mut protocol)},
             _=watchdog.tick()=>{let mut outgoing=synchronize_source(&app,&tab,&mut protocol);outgoing.extend(protocol.expire());outgoing}
         };
+        if protocol.take_manual_pivot_selected() {
+            let changed = {
+                let mut settings = app.settings.write().unwrap();
+                std::mem::replace(&mut settings.auto_rotation_center, false)
+            };
+            if changed {
+                app.changed();
+            }
+        }
         let prepared_generation = protocol.source_generation();
         let picking_pivot = protocol.picking_pivot();
         // Cleanup may need its own transaction to redraw a hidden pivot. Permit

@@ -84,7 +84,7 @@ Press and release Control twice quickly while hovering over a model surface to s
 
 Use **Motion → Show orbit point** to toggle the dot. The change previews immediately; **Save preferences** keeps it between launches. Hiding the dot leaves double-Control selection and the orbit center unchanged.
 
-**Motion → Auto rotation center** uses Onshape's own SpaceMouse pivot calculation at the start of each gesture. It is on by default. Double Control overrides it with a manual point; switch Auto off and back on to resume automatic selection. With Auto off and no manual point, navigation uses the model center. The center stays fixed within each gesture for smooth motion.
+**Auto** uses Onshape's own SpaceMouse pivot calculation at the start of each gesture and is on by default. Double Control picks a point and switches to **Manual**. Hold **Shift** and press/release **Control twice** to resume Auto directly in Onshape (helper 2.0.4 or later). Keep the cursor over the canvas. Picking empty space keeps the current mode and point. The desktop app also has Auto/Manual buttons. Manual mode uses the model center until a point is picked. The center stays fixed within each gesture for smooth motion.
 
 ## Settings and migration
 

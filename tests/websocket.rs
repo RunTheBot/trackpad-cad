@@ -143,6 +143,10 @@ async fn released_double_tap_selects_surface_and_next_orbit_uses_it() {
     )
     .await;
     assert_eq!(receive(&mut socket).await[1], "picked");
+    assert!(
+        !app.settings.read().unwrap().auto_rotation_center,
+        "A successful pick must show Manual mode"
+    );
     app.control.contacts_down.store(true, Ordering::Release);
     let generation = app.control.generation.fetch_add(1, Ordering::AcqRel) + 1;
     app.motions
@@ -185,6 +189,14 @@ async fn released_double_tap_selects_surface_and_next_orbit_uses_it() {
     }
     assert!(selected_marker);
     assert!(camera_written);
+    send(&mut page, json!({"kind":"autoRotationCenter"})).await;
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while !app.settings.read().unwrap().auto_rotation_center {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
     page.close(None).await.unwrap();
     socket.close(None).await.unwrap();
     app.shutdown();

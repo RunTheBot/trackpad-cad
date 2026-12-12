@@ -128,6 +128,13 @@ impl Desktop {
         }
         let mut changed = status != self.status;
         self.status = status;
+        // A successful canvas pick changes the live center mode even while
+        // other controls have an unsaved draft.
+        let auto = self.app.settings.read().unwrap().auto_rotation_center;
+        if self.settings.auto_rotation_center != auto {
+            self.settings.auto_rotation_center = auto;
+            changed = true;
+        }
         // Saved API changes reach the controls without replacing an unsaved draft.
         if !self.dirty {
             let settings = self.app.settings.read().unwrap().clone();
@@ -262,8 +269,11 @@ fn motion_page(s: &Desktop, k: &Kit) -> El {
                     .on_toggle(|s: &mut Desktop| {s.settings.invert_pan = !s.settings.invert_pan; s.preview();}).build(k).key("invert-pan")))
             .child(Switch::new(s.settings.show_orbit_point).label("Show orbit point")
                 .on_toggle(|s: &mut Desktop| {s.settings.show_orbit_point = !s.settings.show_orbit_point; s.preview();}).build(k).key("show-orbit-point"))
-            .child(Switch::new(s.settings.auto_rotation_center).label("Auto rotation center")
-                .on_toggle(|s: &mut Desktop| {s.settings.auto_rotation_center = !s.settings.auto_rotation_center; s.preview();}).build(k).key("auto-rotation-center")))
+            .child(setting_row("Orbit center",row().gap(8.)
+                .child(Button::new("Auto").variant(if s.settings.auto_rotation_center {ButtonVariant::Neutral} else {ButtonVariant::Ghost})
+                    .on_press(|s: &mut Desktop| {s.settings.auto_rotation_center = true; s.preview();}).build(k).key("auto-rotation-center"))
+                .child(Button::new("Manual").variant(if !s.settings.auto_rotation_center {ButtonVariant::Neutral} else {ButtonVariant::Ghost})
+                    .on_press(|s: &mut Desktop| {s.settings.auto_rotation_center = false; s.preview();}).build(k).key("manual-rotation-center")),k)))
         .child(card("filtering", k).child(heading("Smoothing", k))
             .child(smoothing_slider(s,k,false))
             .child(muted("Filters pan, zoom and orbit. Set to 0 ms for direct response. Roll has its own controls in the Roll tab.", k)))
@@ -272,7 +282,8 @@ fn motion_page(s: &Desktop, k: &Kit) -> El {
             .child(setting_row("Pan",muted("Shift + two fingers",k),k))
             .child(setting_row("Zoom",muted("Pinch",k),k))
             .child(setting_row("Roll",muted("Twist two fingers",k),k))
-            .child(setting_row("Set orbit point",muted("Double Control",k),k)))
+            .child(setting_row("Set orbit point",muted("Double Control",k),k))
+            .child(setting_row("Resume Auto center",muted("Shift + double Control",k),k)))
 }
 fn roll_filter_slider(s: &Desktop, k: &Kit, threshold: bool) -> El {
     let (key, name, value, max, step, display) = if threshold {
@@ -686,10 +697,27 @@ mod tests {
         rt.click(key);
     }
     #[test]
+    fn manual_pick_updates_mode_during_unsaved_edits_and_auto_resumes_in_one_click() {
+        let (_dir, mut rt) = runtime();
+        rt.state.settings.orbit_speed = 2.;
+        rt.state.preview();
+        let mut live = rt.state.app.settings.read().unwrap().clone();
+        live.auto_rotation_center = false;
+        rt.state.app.preview_settings(live).unwrap();
+        rt.state.refresh();
+        rt.frame(0.);
+        assert!(!rt.state.settings.auto_rotation_center);
+        assert!(rt.state.dirty);
+        assert_eq!(rt.state.settings.orbit_speed, 2.);
+        press(&mut rt, "auto-rotation-center");
+        assert!(rt.state.app.settings.read().unwrap().auto_rotation_center);
+        assert_eq!(rt.state.settings.orbit_speed, 2.);
+    }
+    #[test]
     fn orbit_point_visibility_previews_saves_and_resets_without_changing_navigation() {
         let (dir, mut rt) = runtime();
         assert!(rt.state.settings.show_orbit_point);
-        press(&mut rt, "auto-rotation-center");
+        press(&mut rt, "manual-rotation-center");
         assert!(!rt.state.settings.auto_rotation_center);
         assert!(!rt.state.app.settings.read().unwrap().auto_rotation_center);
         press(&mut rt, "show-orbit-point");
