@@ -36,11 +36,11 @@ enum Command {
         output: PathBuf,
         #[arg(long)]
         tree: Option<PathBuf>,
-        #[arg(long, default_value="motion", value_parser=["motion","roll","connection","advanced"])]
+        #[arg(long, default_value="motion", value_parser=["motion","pan","zoom","roll","connection","advanced"])]
         page: String,
-        #[arg(long, default_value_t=740, value_parser=clap::value_parser!(u32).range(620..=3000))]
+        #[arg(long, default_value_t=940, value_parser=clap::value_parser!(u32).range(620..=3000))]
         width: u32,
-        #[arg(long, default_value_t=860, value_parser=clap::value_parser!(u32).range(620..=3000))]
+        #[arg(long, default_value_t=680, value_parser=clap::value_parser!(u32).range(620..=3000))]
         height: u32,
     },
 }
