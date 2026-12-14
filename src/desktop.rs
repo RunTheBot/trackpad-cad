@@ -1,10 +1,10 @@
 use crate::{config::Settings, server::App};
 use rune::{
-    AppSpec, ColorScheme, CpuFirst, Cx, El, ScrollSpec, TextEdit, TextStyle, Tx, col, row, text,
+    col, row, text, AppSpec, ColorScheme, CpuFirst, Cx, El, ScrollSpec, TextEdit, TextStyle, Tx,
 };
 use rune_kit::{Button, ButtonVariant, Kit, Slider, Switch, TextInput};
 use std::{
-    sync::{Arc, atomic::Ordering},
+    sync::{atomic::Ordering, Arc},
     time::Duration,
 };
 
@@ -182,7 +182,7 @@ fn label(value: impl Into<String>, k: &Kit) -> El {
 fn muted(value: impl Into<String>, k: &Kit) -> El {
     text(value.into())
         .wrap()
-        .font(ui_type(12., 400.).lh(18.))
+        .font(ui_type(13., 400.).lh(20.))
         .color(k.c.text_muted)
 }
 fn heading(value: &'static str, k: &Kit) -> El {
@@ -190,26 +190,88 @@ fn heading(value: &'static str, k: &Kit) -> El {
         .font(ui_type(16., 600.).lh(24.))
         .color(k.c.text_base)
 }
-fn section(key: &'static str, _: &Kit) -> El {
-    col().key(key).w_full().py(8.).gap(16.)
+// Use continuous curves on surfaces. Compact controls keep circular ends.
+const PANEL_RADIUS: f32 = 24.;
+const RAIL_INSET: f32 = 12.;
+const ACTION_RADIUS: f32 = 16.;
+
+fn panel(k: &Kit) -> El {
+    col()
+        .radius(PANEL_RADIUS)
+        .continuous_corners()
+        .fill(k.c.bg_base)
+        .border(1., k.c.text_base.alpha(0.06))
+}
+
+fn sidebar_item(name: &'static str, symbol: &'static rune::Icon, active: bool, k: &Kit) -> Button {
+    let color = if active {
+        k.c.text_base
+    } else {
+        k.c.text_muted
+    };
+    let tint = if active { k.c.icon_accent } else { color };
+    Button::new(name)
+        .variant(ButtonVariant::Ghost)
+        .pressed(active)
+        .leading(rune::icon(symbol, 18.).color(tint))
+        .label_with(move |_, _| {
+            text(name)
+                .grow(1.)
+                .color(color)
+                .font(ui_type(14., if active { 600. } else { 400. }).lh(20.))
+        })
+}
+
+mod symbols {
+    macro_rules! symbol {
+        ($id:ident, $path:literal) => {
+            pub(super) static $id: rune::Icon = rune::Icon {
+                name: concat!("trackpad-", stringify!($id)),
+                view: 24.,
+                body: concat!(r#"<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d=""#, $path, r#""/>"#),
+            };
+        };
+    }
+    symbol!(
+        ORBIT,
+        "M3 14C0 22 24 12 21 6C19 2 1 10 3 14ZM12 9a3 3 0 1 0 .01 0"
+    );
+    symbol!(
+        PAN,
+        "M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3"
+    );
+    symbol!(ZOOM, "M10 3a7 7 0 1 0 .01 0M15 15l6 6M7 10h6M10 7v6");
+    symbol!(ROLL, "M4 11a8 8 0 1 1 2 6M4 5v6h6M12 10a2 2 0 1 0 .01 0");
+    symbol!(
+        LINK,
+        "M10 7l2-2a5 5 0 0 1 7 7l-2 2M14 17l-2 2a5 5 0 0 1-7-7l2-2M8 16l8-8"
+    );
+    symbol!(
+        SETTINGS,
+        "M3 7h4m5 0h9M3 17h9m5 0h4M9.5 4.5a2.5 2.5 0 1 0 .01 0M14.5 14.5a2.5 2.5 0 1 0 .01 0"
+    );
+}
+
+fn section(key: &'static str, k: &Kit) -> El {
+    panel(k).key(key).w_full().px(20.).py(20.).gap(16.)
 }
 fn theme() -> Kit {
     let mut k = Kit::neutral(true);
     let color = |value| rune::color::hex(value).expect("static theme color");
-    k.c.page = color("#101214");
-    k.c.bg_base = color("#171A1D");
-    k.c.bg_deep = color("#14171A");
-    k.c.bg_button_neutral = color("#303841");
-    k.c.bg_accent = color("#62B6F3");
-    k.c.text_base = color("#EDF1F5");
-    k.c.text_muted = color("#ADB6C2");
+    k.c.page = color("#1C1C1E");
+    k.c.bg_base = color("#29292C");
+    k.c.bg_deep = color("#262628");
+    k.c.bg_button_neutral = color("#414145");
+    k.c.bg_accent = color("#52ACFF");
+    k.c.text_base = color("#F5F5F7");
+    k.c.text_muted = color("#B6B6BE");
     k.c.text_faint = k.c.text_base;
     k.c.text_accent = k.c.bg_accent;
     k.c.icon_accent = k.c.bg_accent;
-    k.c.border_muted = color("#303841");
+    k.c.border_muted = color("#414145");
     k.c.border_base = k.c.border_muted;
     k.c.border_focus = k.c.bg_accent;
-    k.c.bg_icon_button_contrast = color("#126BA6");
+    k.c.bg_icon_button_contrast = color("#0066CC");
     k.c.submit_fg = rune::Color::WHITE;
     k.c.submit_icon = rune::Color::WHITE;
     k.c.warning.fg = color("#E9B36D");
@@ -235,18 +297,16 @@ fn theme() -> Kit {
     k
 }
 fn value_label(value: impl Into<String>, k: &Kit) -> El {
-    label(value, k)
-        .font(
-            TextStyle::new(13., 500.)
-                .family(rune::Family::SystemMono)
-                .lh(20.),
-        )
-        .w(64.)
+    label(value, k).font(
+        TextStyle::new(13., 500.)
+            .family(rune::Family::SystemMono)
+            .lh(20.),
+    )
 }
 fn setting_row(name: &'static str, control: El, k: &Kit) -> El {
     row()
         .w_full()
-        .gap(18.)
+        .gap(16.)
         .center_y()
         .child(label(name, k).grow(1.))
         .child(control)
@@ -320,7 +380,7 @@ fn speed_control(
     let value = get(&s.settings);
     col()
         .w_full()
-        .gap(10.)
+        .gap(12.)
         .child(
             row()
                 .w_full()
@@ -358,6 +418,11 @@ fn orbit_center_controls(s: &Desktop, k: &Kit) -> El {
         .child(label("Orbit center", k))
         .child(
             row()
+                .w_full()
+                .px(4.)
+                .py(4.)
+                .radius(20.)
+                .fill(k.c.page)
                 .gap(4.)
                 .child(
                     Button::new("Auto")
@@ -371,6 +436,10 @@ fn orbit_center_controls(s: &Desktop, k: &Kit) -> El {
                             s.preview();
                         })
                         .build(k)
+                        .h(32.)
+                        .radius(ACTION_RADIUS)
+                        .w(0.)
+                        .grow(1.)
                         .key("auto-rotation-center"),
                 )
                 .child(
@@ -385,6 +454,10 @@ fn orbit_center_controls(s: &Desktop, k: &Kit) -> El {
                             s.preview();
                         })
                         .build(k)
+                        .h(32.)
+                        .radius(ACTION_RADIUS)
+                        .w(0.)
+                        .grow(1.)
                         .key("manual-rotation-center"),
                 ),
         )
@@ -396,6 +469,8 @@ fn orbit_center_controls(s: &Desktop, k: &Kit) -> El {
                     s.preview();
                 })
                 .build(k)
+                .w_full()
+                .justify_between()
                 .key("show-orbit-point"),
         )
 }
@@ -446,6 +521,8 @@ fn gesture_inspector(s: &Desktop, k: &Kit, gesture: Gesture) -> El {
                             s.preview();
                         })
                         .build(k)
+                        .w_full()
+                        .justify_between()
                         .key("invert-orbit"),
                 )
                 .child(orbit_center_controls(s, k))
@@ -459,6 +536,8 @@ fn gesture_inspector(s: &Desktop, k: &Kit, gesture: Gesture) -> El {
                         s.preview();
                     })
                     .build(k)
+                    .w_full()
+                    .justify_between()
                     .key("invert-pan"),
             )
         }
@@ -478,48 +557,42 @@ fn gesture_page(s: &Desktop, k: &Kit) -> El {
     } else {
         s.motion_gesture
     };
-    let mut device = col()
+    let device = col()
         .grow(1.)
         .min_w(160.)
         .max_w(560.)
         .gap(16.)
-        .child(gesture_art(gesture))
-        .child(muted("Gesture diagram", k));
-    if gesture == Gesture::Roll {
-        device = device.child(
-            label(
-                format!(
-                    "A 30° twist rotates the view {:.0}°.",
-                    30. * s.settings.roll_speed
-                ),
-                k,
-            )
+        .child(gesture_art(gesture));
+    let inspector = panel(k)
+        .w(232.)
+        .px(16.)
+        .py(20.)
+        .child(gesture_inspector(s, k, gesture));
+    let body = col().w_full().max_w(808.).gap(16.).child(
+        row()
             .w_full()
-            .wrap(),
-        );
-    } else if gesture == Gesture::Orbit {
-        device = device.child(
+            .gap(16.)
+            .center_y()
+            .child(device)
+            .child(inspector),
+    );
+    match gesture {
+        Gesture::Roll => body.child(muted(
+            format!(
+                "A 30° twist rotates the view {:.0}°.",
+                30. * s.settings.roll_speed
+            ),
+            k,
+        )),
+        Gesture::Orbit => body.child(
             col()
-                .w_full()
                 .gap(8.)
-                .child(muted("Press Control twice to pick a point.", k).w_full())
-                .child(muted("Hold Shift and press Control twice to resume Auto.", k).w_full()),
-        );
+                .w_full()
+                .child(muted("Press Ctrl twice to set the orbit center.", k).w_full())
+                .child(muted("Hold Shift and press Ctrl twice to return to Auto.", k).w_full()),
+        ),
+        _ => body,
     }
-    row()
-        .w_full()
-        .max_w(816.)
-        .gap(24.)
-        .center_y()
-        .child(device)
-        .child(
-            col()
-                .w(232.)
-                .px(16.)
-                .py(16.)
-                .fill(k.c.bg_base)
-                .child(gesture_inspector(s, k, gesture)),
-        )
 }
 fn roll_filter_slider(s: &Desktop, k: &Kit, threshold: bool) -> El {
     let (key, name, value, max, step, display) = if threshold {
@@ -601,7 +674,14 @@ fn connection_page(s: &Desktop, k: &Kit) -> El {
         ))
         .child(setting_row(
             "Onshape",
-            muted(format!("{} connected tab(s)", status.tabs), k),
+            muted(
+                if status.tabs == 1 {
+                    "1 connected tab".to_owned()
+                } else {
+                    format!("{} connected tabs", status.tabs)
+                },
+                k,
+            ),
             k,
         ))
         .child(setting_row(
@@ -650,7 +730,7 @@ fn advanced_page(s: &Desktop, k: &Kit) -> El {
             .on_edit(|s: &mut Desktop|&mut s.toggle_key).on_change(|s: &mut Desktop,_|s.preview()).build(k).key("toggle-key"),k))
         .child(muted("Use F1–F24 or an uppercase letter. The key toggles navigation while Onshape is focused.",k))
         .child(Switch::new(s.settings.start_enabled).label("Start enabled")
-            .on_toggle(|s: &mut Desktop| { s.settings.start_enabled = !s.settings.start_enabled; s.preview(); }).build(k).key("start-enabled"));
+            .on_toggle(|s: &mut Desktop| { s.settings.start_enabled = !s.settings.start_enabled; s.preview(); }).build(k).w_full().justify_between().key("start-enabled"));
     if cfg!(target_os = "linux") {
         preferences = preferences
             .child(setting_row(
@@ -722,11 +802,11 @@ fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
         rune::Pixels::from_rgba(image.width(), image.height(), image.into_raw())
     });
     let mut navigation = col().w_full().gap(4.);
-    for (name, gesture) in [
-        ("Orbit", Gesture::Orbit),
-        ("Pan", Gesture::Pan),
-        ("Zoom", Gesture::Zoom),
-        ("Roll", Gesture::Roll),
+    for (name, gesture, symbol) in [
+        ("Orbit", Gesture::Orbit, &symbols::ORBIT),
+        ("Pan", Gesture::Pan, &symbols::PAN),
+        ("Zoom", Gesture::Zoom, &symbols::ZOOM),
+        ("Roll", Gesture::Roll, &symbols::ROLL),
     ] {
         let active = if gesture == Gesture::Roll {
             s.page == Page::Roll
@@ -740,12 +820,7 @@ fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
             Gesture::Roll => "tab-Roll",
         };
         navigation = navigation.child(
-            Button::new(name)
-                .variant(if active {
-                    ButtonVariant::Neutral
-                } else {
-                    ButtonVariant::GhostMuted
-                })
+            sidebar_item(name, symbol, active, &k)
                 .on_press(move |s: &mut Desktop| {
                     s.page = if gesture == Gesture::Roll {
                         Page::Roll
@@ -756,24 +831,40 @@ fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
                 })
                 .build(&k)
                 .w_full()
+                .h(36.)
+                .px(12.)
+                .gap(10.)
+                .radius(18.)
                 .key(key),
         );
     }
-    navigation = navigation.child(col().h(16.));
-    for (name, page, key) in [
-        ("Connection", Page::Connection, "tab-Connection"),
-        ("Settings", Page::Advanced, "tab-Advanced"),
+    navigation = navigation
+        .child(col().h(8.))
+        .child(col().h(1.).w_full().fill(k.c.border_muted))
+        .child(col().h(8.));
+    for (name, page, key, symbol) in [
+        (
+            "Connection",
+            Page::Connection,
+            "tab-Connection",
+            &symbols::LINK,
+        ),
+        (
+            "Settings",
+            Page::Advanced,
+            "tab-Advanced",
+            &symbols::SETTINGS,
+        ),
     ] {
         navigation = navigation.child(
-            Button::new(name)
-                .variant(if s.page == page {
-                    ButtonVariant::Neutral
-                } else {
-                    ButtonVariant::GhostMuted
-                })
+            sidebar_item(name, symbol, s.page == page, &k)
                 .on_press(move |s: &mut Desktop| s.page = page)
                 .build(&k)
                 .w_full()
+                .h(36.)
+                .px(12.)
+                .gap(10.)
+                .radius(18.)
                 .key(key),
         );
     }
@@ -784,8 +875,8 @@ fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
             _ => ("Orbit", gesture_instruction(Gesture::Orbit)),
         },
         Page::Roll => ("Roll", gesture_instruction(Gesture::Roll)),
-        Page::Connection => ("Connection", "Trackpad capture and the Onshape extension."),
-        Page::Advanced => ("Settings", "Shared navigation settings."),
+        Page::Connection => ("Connection", "Check your trackpad and Onshape connection."),
+        Page::Advanced => ("Settings", "Adjust navigation across all gestures."),
     };
     let body = match s.page {
         Page::Motion | Page::Roll => gesture_page(s, &k),
@@ -804,20 +895,29 @@ fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
         .w_full()
         .h_full()
         .fill(k.c.page)
+        .px(8.)
+        .py(8.)
         .child(
             col()
-                .w(136.)
+                .w(164.)
                 .h_full()
-                .px(12.)
-                .py(20.)
+                .px(RAIL_INSET)
+                .py(RAIL_INSET)
                 .gap(24.)
+                .radius(RAIL_INSET + ACTION_RADIUS)
+                .continuous_corners()
+                .border(1., k.c.text_base.alpha(0.07))
                 .fill(k.c.bg_deep)
                 .child(
-                    col().gap(8.).child(col().w(28.).h(28.).pixels(logo)).child(
-                        text("TrackPad CAD")
-                            .font(ui_type(13., 600.).lh(20.))
-                            .color(k.c.text_base),
-                    ),
+                    row()
+                        .center_y()
+                        .gap(8.)
+                        .child(col().w(36.).h(36.).pixels(logo))
+                        .child(
+                            text("TrackPad CAD")
+                                .font(ui_type(14., 600.).lh(20.))
+                                .color(k.c.text_base),
+                        ),
                 )
                 .child(navigation.grow(1.))
                 .child(
@@ -843,6 +943,8 @@ fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
                                 })
                                 .build(&k)
                                 .w_full()
+                                .h(32.)
+                                .radius(ACTION_RADIUS)
                                 .key("toggle-navigation")
                                 .help(format!(
                                     "{} toggles navigation in Onshape",
@@ -856,18 +958,18 @@ fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
                 .grow(1.)
                 .min_w(0.)
                 .h_full()
-                .px(20.)
-                .py(20.)
+                .px(16.)
+                .py(12.)
                 .gap(20.)
                 .child(
                     col()
                         .gap(4.)
                         .child(
                             text(title)
-                                .font(ui_type(24., 600.).lh(32.))
+                                .font(ui_type(30., 600.).lh(36.))
                                 .color(k.c.text_base),
                         )
-                        .child(muted(instruction, &k)),
+                        .child(label(instruction, &k).color(k.c.text_muted)),
                 )
                 .child(
                     col()
@@ -898,6 +1000,8 @@ fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
                                 .variant(ButtonVariant::GhostMuted)
                                 .on_press(|s: &mut Desktop| s.reset_motion())
                                 .build(&k)
+                                .h(32.)
+                                .radius(ACTION_RADIUS)
                                 .key("reset-motion"),
                         )
                         .child(
@@ -906,6 +1010,8 @@ fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
                                 .disabled(!s.dirty)
                                 .on_press(|s: &mut Desktop| s.save())
                                 .build(&k)
+                                .h(32.)
+                                .radius(ACTION_RADIUS)
                                 .key("save-preferences"),
                         ),
                 ),

@@ -1,8 +1,14 @@
 // Generated assets are checked in so Cargo and CI never need Node dependencies.
+import { continuousRect } from './corners.mjs';
 import { Resvg } from '@resvg/resvg-js';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 const root = new URL('../assets/', import.meta.url);
-const svg = await readFile(new URL('icon.svg', root));
+const icon = new URL('icon.svg', root);
+const source = await readFile(icon, 'utf8');
+// Keep the foreground editable and the standalone SVG ready to export.
+const svg = source.replace(/<path id="tile-outline" d="[^"]*"/,
+  `<path id="tile-outline" d="${continuousRect(5, 5, 246, 246, 84)}"`);
+if (svg !== source) await writeFile(icon, svg);
 const tray = await readFile(new URL('tray.svg', root));
 const render = (source, size) => new Resvg(source, {
   fitTo: { mode: 'width', value: size }, font: { loadSystemFonts: false },

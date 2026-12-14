@@ -1,21 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
   <defs>
-    <linearGradient id="bg" x2="0.85" y2="1">
-      <stop stop-color="#267df5"/>
-      <stop offset="1" stop-color="#163d9e"/>
+    <linearGradient id="tile" x2="0" y2="1">
+      <stop stop-color="#48484e"/><stop offset="1" stop-color="#111114"/>
     </linearGradient>
-    <linearGradient id="pad" x2="0" y2="1">
-      <stop stop-color="#ffffff"/>
-      <stop offset="1" stop-color="#c7e2ff"/>
+    <linearGradient id="metal" x2="0" y2="1">
+      <stop stop-color="#f8fafc"/><stop offset="1" stop-color="#a5adbc"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#85858a"/><stop offset=".48" stop-color="#454549"/><stop offset="1" stop-color="#303033"/>
     </linearGradient>
   </defs>
-  <rect x="8" y="8" width="240" height="240" rx="55" fill="url(#bg)"/>
-  <rect x="55" y="51" width="146" height="154" rx="24" fill="#102c68" fill-opacity=".24"/>
-  <rect x="55" y="43" width="146" height="154" rx="24" fill="url(#pad)"/>
-  <rect x="63" y="51" width="130" height="138" rx="17" fill="#2462c5"/>
-  <path d="m128 74 33 19v38l-33 19-33-19V93z" fill="#b6eaff" stroke="#fff" stroke-width="5" stroke-linejoin="round"/>
-  <path d="m95 93 33 19 33-19m-33 19v38" fill="none" stroke="#fff" stroke-width="5" stroke-linejoin="round"/>
-  <path d="M202 142c26 13 19 34-14 47-34 13-82 17-117 7-30-9-43-24-30-37" fill="none" stroke="#102c68" stroke-opacity=".28" stroke-width="12" stroke-linecap="round" transform="translate(0 3)"/>
-  <path d="M202 142c26 13 19 34-14 47-34 13-82 17-117 7-30-9-43-24-30-37" fill="none" stroke="#71f3ea" stroke-width="11" stroke-linecap="round"/>
-  <path d="m31 158 17-11 4 20" fill="none" stroke="#71f3ea" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <path id="tile-outline" d="M167 5C173.125 5 179.2569 4.9639 185.3637 5.1423C191.4705 5.3208 197.5554 5.7438 203.4501 6.7816C209.3448 7.8194 215.0429 9.4834 220.2708 11.9576C225.4987 14.4318 230.2461 17.7148 234.2656 21.7344C238.2852 25.7539 241.5682 30.5013 244.0424 35.7292C246.5166 40.9571 248.1806 46.6552 249.2184 52.5499C250.2562 58.4446 250.6792 64.5295 250.8577 70.6363C251.0361 76.7431 251 82.875 251 89L251 167C251 173.125 251.0361 179.2569 250.8577 185.3637C250.6792 191.4705 250.2562 197.5554 249.2184 203.4501C248.1806 209.3448 246.5166 215.0429 244.0424 220.2708C241.5682 225.4987 238.2852 230.2461 234.2656 234.2656C230.2461 238.2852 225.4987 241.5682 220.2708 244.0424C215.0429 246.5166 209.3448 248.1806 203.4501 249.2184C197.5554 250.2562 191.4705 250.6792 185.3637 250.8577C179.2569 251.0361 173.125 251 167 251L89 251C82.875 251 76.7431 251.0361 70.6363 250.8577C64.5295 250.6792 58.4446 250.2562 52.5499 249.2184C46.6552 248.1806 40.9571 246.5166 35.7292 244.0424C30.5013 241.5682 25.7539 238.2852 21.7344 234.2656C17.7148 230.2461 14.4318 225.4987 11.9576 220.2708C9.4834 215.0429 7.8194 209.3448 6.7816 203.4501C5.7438 197.5554 5.3208 191.4705 5.1423 185.3637C4.9639 179.2569 5 173.125 5 167L5 89C5 82.875 4.9639 76.7431 5.1423 70.6363C5.3208 64.5295 5.7438 58.4446 6.7816 52.5499C7.8194 46.6552 9.4834 40.9571 11.9576 35.7292C14.4318 30.5013 17.7148 25.7539 21.7344 21.7344C25.7539 17.7148 30.5013 14.4318 35.7292 11.9576C40.9571 9.4834 46.6552 7.8194 52.5499 6.7816C58.4446 5.7438 64.5295 5.3208 70.6363 5.1423C76.7431 4.9639 82.875 5 89 5Z" fill="url(#tile)" stroke="url(#edge)" stroke-width="2"/>
+  <g stroke-linejoin="round" stroke-width="8">
+    <path d="M128 44 196 82 128 120 60 82Z" fill="#fafbff" stroke="#fafbff"/>
+    <path d="M55 94 121 131V208L55 170Z" fill="url(#metal)" stroke="url(#metal)"/>
+    <path d="M201 94 135 131V208L201 170Z" fill="#8994a7" stroke="#8994a7"/>
+  </g>
+  <path d="M34 150C10 221 248 124 222 94" fill="none" stroke="#20232b" stroke-width="20"/>
+  <path d="M34 150C10 221 248 124 222 94" fill="none" stroke="#46aaff" stroke-width="10"/>
+  <g fill="#46aaff" stroke="#20232b" stroke-width="4">
+    <circle cx="34" cy="150" r="15"/><circle cx="222" cy="94" r="15"/>
+  </g>
 </svg>
