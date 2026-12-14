@@ -31,6 +31,79 @@ come from the resolved tag commit. Packaging scripts come from the workflow
 commit so a manual rebuild can use corrected packaging tools for an older tag.
 The standalone helper ZIP has `manifest.json` at its root for store upload.
 
+## Extension-only releases
+
+The **Release browser extension** workflow uses one Ubuntu runner, Node and
+Python's standard library. It does not install npm dependencies or compile Rust.
+It runs helper tests, mock Chrome API tests and packaging tests, checks the tag
+against `extension/manifest.json`, and verifies icon dimensions and referenced
+files. The ZIP includes only referenced files, with `manifest.json` at the root.
+
+1. Bump `extension/manifest.json` to a Chrome-compatible numeric version.
+2. Commit and push, then create and push a matching tag, e.g.:
+
+   ```sh
+   git tag extension-v2.0.5
+   git push origin extension-v2.0.5
+   ```
+
+3. The workflow publishes a GitHub release with the helper ZIP and SHA-256 file.
+   It does not change the repository's latest desktop release.
+4. Once Chrome publishing is enabled below, the same verified ZIP is uploaded
+   to the existing listing and submitted for normal Google review. A successful
+   CI submission does not mean the version is already public.
+
+Tags starting with `extension-v` do not match the native workflows' `v*` trigger.
+Ordinary pushes still do not start the expensive native checks. For a retry,
+use **Run workflow**, enter an existing extension tag, and choose **Publish**
+and/or **Publish store**. New manual GitHub releases stay drafts by default.
+Re-uploading a version already in the store may be rejected; check the developer
+dashboard before rerunning the store job. Never move a published release tag.
+
+### Chrome Web Store setup (once)
+
+Existing listing: [TrackPad CAD](https://chromewebstore.google.com/detail/djnepmpajpmapmcnahibaiigcgdlbida).
+
+The listing ID is configured as repository variable `CWS_EXTENSION_ID`.
+Add these in **Repository Settings → Secrets and variables → Actions**:
+
+| Type | Name | Value |
+| --- | --- | --- |
+| Variable | `CWS_PUBLISHER_ID` | Publisher → Settings in the Web Store dashboard |
+| Secret | `CWS_CLIENT_ID` | Google OAuth client ID |
+| Secret | `CWS_CLIENT_SECRET` | Google OAuth client secret |
+| Secret | `CWS_REFRESH_TOKEN` | Refresh token authorized by the listing owner |
+| Variable | `CHROME_WEB_STORE_ENABLED` | `true` to submit automatically on extension tags |
+
+Follow [Google's OAuth setup](https://developer.chrome.com/docs/webstore/using-api/):
+enable the Chrome Web Store API in a Google Cloud project, configure its OAuth
+consent screen, create a Web application OAuth client with redirect URI
+`https://developers.google.com/oauthplayground`, then use the Playground with
+**your own OAuth credentials** and scope
+`https://www.googleapis.com/auth/chromewebstore` to authorize the publisher
+account and obtain a refresh token. Keep credentials out of Git and chat.
+OAuth projects in Testing can issue [short-lived refresh tokens](https://developers.google.com/identity/protocols/oauth2#expiration); configure the
+consent screen for production before relying on unattended releases.
+
+The publisher account needs 2-step verification and access to the existing
+listing. The API cannot create the initial listing. Use the Publisher ID,
+not the OAuth client ID, for `CWS_PUBLISHER_ID`. Store release versions must
+increase over the currently uploaded/published version.
+
+For interactive secret entry without putting values in shell history:
+
+```sh
+gh secret set CWS_CLIENT_ID
+gh secret set CWS_CLIENT_SECRET
+gh secret set CWS_REFRESH_TOKEN
+gh variable set CWS_PUBLISHER_ID --body YOUR_PUBLISHER_ID
+gh variable set CHROME_WEB_STORE_ENABLED --body true
+```
+
+Leave `CHROME_WEB_STORE_ENABLED` unset until credentials are ready. GitHub ZIP
+releases work independently. A store submission failure does not remove the
+GitHub release; rerun only the failed job after correcting its credentials.
+
 ## Manual rebuild
 
 Run **Build release packages** from the desired workflow branch, enter an existing

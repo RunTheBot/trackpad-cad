@@ -1,0 +1,104 @@
+name: Release browser extension
+
+on:
+  push:
+    tags: ['extension-v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing extension tag (for example extension-v2.0.5)
+        required: true
+        type: string
+      publish:
+        description: Publish the GitHub release (otherwise keep a new release as a draft)
+        type: boolean
+        default: false
+      publish_store:
+        description: Upload to Chrome Web Store and submit for review
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+concurrency:
+  group: extension-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test helper and publishing client
+        run: node --test tests/helper.test.cjs tests/chrome-publish.test.mjs
+      - name: Test archive validation
+        run: python3 tests/package_extension_test.py
+      - name: Validate manifest and package extension
+        run: python3 scripts/package-extension.py "$RELEASE_TAG" dist/extension
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-extension
+          path: dist/extension/*
+          if-no-files-found: error
+      - name: Create or update GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
+        shell: bash
+        run: |
+          if ! gh release view "$RELEASE_TAG"; then
+            gh release create "$RELEASE_TAG" --verify-tag --draft --latest=false \
+              --title "Browser extension ${RELEASE_TAG#extension-}" \
+              --notes "Standalone Chrome/Edge helper. Extract the ZIP and load its folder as an unpacked extension. Requires the native TrackPad CAD app. Chrome Web Store submission is a separate job; Google review may still be pending."
+          fi
+          gh release upload "$RELEASE_TAG" dist/extension/* --clobber
+          if [[ "$PUBLISH" == true ]]; then
+            gh release edit "$RELEASE_TAG" --draft=false --latest=false
+          fi
+
+  chrome:
+    needs: release
+    if: inputs.publish_store || (github.event_name == 'push' && vars.CHROME_WEB_STORE_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # One store listing must not receive simultaneous uploads from different tags.
+    concurrency:
+      group: chrome-web-store
+      cancel-in-progress: false
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: browser-extension
+          path: package
+      - name: Verify exact release package
+        run: |
+          cd package
+          sha256sum --check SHA256SUMS.txt
+      - name: Upload and submit to Chrome Web Store
+        env:
+          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          CWS_EXTENSION_ID: ${{ vars.CWS_EXTENSION_ID }}
+          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+        run: node scripts/publish-chrome.mjs "package/trackpad-cad-extension-${RELEASE_TAG#extension-}.zip"
