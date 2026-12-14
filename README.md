@@ -1,6 +1,7 @@
 # TrackPad CAD 2
 
-[Download the latest desktop app](https://github.com/RunTheBot/trackpad-cad/releases/latest) · [Install the Chrome extension](https://chromewebstore.google.com/detail/djnepmpajpmapmcnahibaiigcgdlbida)
+[![Download latest release](https://img.shields.io/github/v/release/RunTheBot/trackpad-cad?style=for-the-badge&logo=github&label=Download%20latest%20release&color=2563eb)](https://github.com/RunTheBot/trackpad-cad/releases/latest)
+[![Install from Chrome Web Store](https://img.shields.io/badge/Chrome_Web_Store-Install-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/djnepmpajpmapmcnahibaiigcgdlbida)
 
 TrackPad CAD is licensed under [Creative Commons Attribution–NonCommercial–ShareAlike 4.0 International (CC BY-NC-SA 4.0)](LICENSE). Third-party components retain their respective licenses; see [THIRD_PARTY.md](THIRD_PARTY.md).
 
