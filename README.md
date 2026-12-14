@@ -19,6 +19,8 @@ Each archive includes the browser helper in `extension`. macOS packages are ad-h
 
 The Windows installer uses open-source [NSIS](https://nsis.sourceforge.io/License). It installs for your Windows account without admin rights, adds Start-menu shortcuts and an entry in Installed apps, and offers optional desktop and login-startup shortcuts. Quit the tray app before upgrading. Upgrades and uninstall preserve saved preferences. The browser helper is installed under `%LOCALAPPDATA%\Programs\TrackPad CAD\extension` by default; load it as an unpacked Chromium extension. The portable ZIP remains available.
 
+An additional **unsigned MSIX development package** is available on the v2.2.0 release. It needs a trusted signing certificate before installation; use the NSIS installer or portable ZIP for normal installation for now. MSIX SDK packaging checks pass, but signed installation and upgrades still need testing. NSIS remains the standard Windows installer.
+
 To build from source:
 
 With a current stable Rust toolchain:

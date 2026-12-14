@@ -1,0 +1,56 @@
+name: Add Windows MSIX to existing release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release with a verified Windows ZIP
+        required: true
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build signed MSIX from checksum-verified release ZIP
+        env:
+          MSIX_CERTIFICATE_BASE64: ${{ secrets.MSIX_CERTIFICATE_BASE64 }}
+          MSIX_CERTIFICATE_PASSWORD: ${{ secrets.MSIX_CERTIFICATE_PASSWORD }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+        shell: pwsh
+        run: node scripts/msix-from-release.mjs $env:RELEASE_TAG .tools/msix-release
+      - name: Test MSIX packaging and unpacking
+        run: node --test tests/windows-msix.test.mjs
+      - name: Attach installer and update all checksums
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release upload $env:RELEASE_TAG ".tools/msix-release/output/trackpad-cad-$env:RELEASE_TAG-windows-x64.msix" --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release download $env:RELEASE_TAG --pattern '*.zip' --pattern '*.tar.gz' --pattern '*.exe' --pattern '*.msix' --dir .tools/release-downloads
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/package-release.mjs checksums .tools/release-downloads .tools/SHA256SUMS.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release upload $env:RELEASE_TAG .tools/SHA256SUMS.txt --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-msix
+          path: .tools/msix-release/output/*.msix
+          if-no-files-found: error

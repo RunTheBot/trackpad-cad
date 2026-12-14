@@ -135,7 +135,7 @@ async function pack(tag, name, target, metadataFile, output, docs) {
 }
 
 async function checksums(directory, output) {
-  const files = (await fs.readdir(directory)).filter(file => /\.(zip|tar\.gz|exe)$/.test(file)).sort();
+  const files = (await fs.readdir(directory)).filter(file => /\.(zip|tar\.gz|exe|msix)$/.test(file)).sort();
   if (!files.length) throw new Error('No release archives found.');
   const lines = [];
   for (const file of files) {

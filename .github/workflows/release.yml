@@ -231,7 +231,7 @@ jobs:
       - name: Refresh checksums for all release downloads
         shell: bash
         run: |
-          gh release download "$RELEASE_TAG" --pattern '*.zip' --pattern '*.tar.gz' --pattern '*.exe' --dir downloaded
+          gh release download "$RELEASE_TAG" --pattern '*.zip' --pattern '*.tar.gz' --pattern '*.exe' --pattern '*.msix' --dir downloaded
           node tooling/scripts/package-release.mjs checksums downloaded SHA256SUMS.txt
           gh release upload "$RELEASE_TAG" SHA256SUMS.txt --clobber
       - name: Publish complete release

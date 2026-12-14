@@ -15,6 +15,11 @@ const render = (source, size) => new Resvg(source, {
 }).render().asPng();
 await writeFile(new URL('icon.png', root), render(svg, 256));
 await writeFile(new URL('tray.png', root), render(tray, 44));
+const msixIcons = new URL('msix/', root);
+await mkdir(msixIcons, { recursive: true });
+for (const [name, size] of [['StoreLogo', 50], ['Square44x44Logo', 44], ['Square150x150Logo', 150]]) {
+  await writeFile(new URL(`${name}.png`, msixIcons), render(svg, size));
+}
 const extensionIcons = new URL('../extension/icons/', import.meta.url);
 await mkdir(extensionIcons, { recursive: true });
 for (const size of [16, 32, 48, 128]) {

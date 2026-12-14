@@ -16,3 +16,5 @@ Rust dependency versions are locked in `Cargo.lock`. Their licenses remain those
 Windows installers are built with [NSIS 3.13](https://nsis.sourceforge.io/License), an open-source installer system. Its portable compiler is downloaded from the official SourceForge project and pinned by SHA-256 in `scripts/setup-nsis.mjs`. Installer packages include NSIS's `COPYING` notices under `licenses/nsis`.
 
 The desktop interface uses [Rune and rune-kit](https://github.com/anomalyco/rune), © Anomaly, MIT licensed, pinned to revision `720a619c8cc7696a5abbd9585b6724b2f1e2f3d6`. Rune's matching forks of winit, sctk-adwaita, parley_engine, wgpu-hal, and naga are patched at that same revision. Its embedded Inter fonts and other bundled assets retain their upstream licenses; see [Rune's third-party notices](https://github.com/anomalyco/rune/blob/720a619c8cc7696a5abbd9585b6724b2f1e2f3d6/THIRD_PARTY_NOTICES.md).
+
+Optional MSIX packages use MakeAppx and SignTool from the Microsoft Windows SDK. These build tools are not bundled with the application.

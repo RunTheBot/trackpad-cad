@@ -143,3 +143,59 @@ SHA-256. `NSIS_MAKENSIS` can instead point to a locally installed open-source
 NSIS compiler. Installers run per user, use Modern UI, register an uninstaller,
 and offer optional desktop and login-startup shortcuts. Uninstall removes only
 the installed manifest's files, leaving preferences and unrelated files intact.
+
+## Optional Windows MSIX packaging
+
+
+Run **Add Windows MSIX to existing release**, entering a stable tag such as
+`v2.1.0`. It checks the published Windows ZIP against its SHA-256 and verifies
+`VERSION.txt` against the tag commit, builds and verifies a signed MSIX, attaches
+it to the release, and refreshes checksums without compiling Rust.
+
+Configure these GitHub Actions settings before releasing:
+
+| Type | Name | Value |
+| --- | --- | --- |
+| Secret | `MSIX_CERTIFICATE_BASE64` | Base64-encoded code-signing PFX, including its private key |
+| Secret | `MSIX_CERTIFICATE_PASSWORD` | Password for that PFX |
+| Variable | `MSIX_PUBLISHER` | Exact certificate subject, including all distinguished-name fields; default `CN=RunTheBot` |
+
+Use a certificate trusted by the target Windows devices. The optional MSIX workflow requires
+signing, timestamp the signature, and verify its trust with SignTool before
+uploading. Missing credentials or an untrusted signature fail the build. The
+private PFX is staged temporarily and removed even if packaging or signing fails.
+Never commit certificates or put passwords in command-line examples.
+
+For a local build from an already staged Windows package, install the Windows SDK
+(including MakeAppx and SignTool), then run:
+
+```sh
+node scripts/build-windows-msix.mjs v2.1.0 dist/trackpad-cad-v2.1.0-windows-x64 dist
+node --test tests/windows-msix.test.mjs tests/windows-archive.test.mjs
+```
+
+Without signing environment variables, this creates an **unsigned development
+artifact**; sign it with a trusted certificate before installation. Pass
+`--require-signed` to enforce release signing locally. `MSIX_MAKEAPPX` and
+`MSIX_SIGNTOOL` can override automatic discovery of the newest installed x64 SDK.
+Output files are never overwritten; use a fresh output directory for retries.
+
+The stable identity is `RunTheBot.TrackPadCAD`, application ID `TrackPadCAD`,
+x64 architecture, with full-trust desktop execution. Keep the identity and
+publisher unchanged across upgrades. A stable `v2.1.0` maps to `2.1.0.0`;
+components must be at most 65535 and the major version must be positive.
+Prerelease tags are rejected to avoid mapping distinct releases to the same
+Windows package version. Use a higher stable version for each published update.
+
+MSIX provides a Start entry and Windows-managed uninstall. NSIS remains the standard installer, including its desktop and startup shortcut options.
+These options are not included in the optional MSIX package. Quit and uninstall an old NSIS install
+before switching; MSIX does not upgrade that independent installation. Back up
+preferences before migration: package file-system virtualization can change the
+settings location, and uninstall can remove package-managed data. Install the
+standalone browser-helper ZIP in a permanent user-owned directory rather than
+loading it from WindowsApps. Test install, upgrade, saved settings, native capture,
+loopback connectivity, tray behavior, and uninstall on a Windows test device
+before publishing the first signed package.
+
+NSIS builds and releases remain enabled and do not require MSIX signing credentials.
+The separate MSIX workflow adds a package without replacing or removing the NSIS EXE.

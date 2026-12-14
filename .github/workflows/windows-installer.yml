@@ -41,7 +41,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           gh release upload $env:RELEASE_TAG ".tools/installer-release/output/trackpad-cad-$env:RELEASE_TAG-windows-x64-setup.exe" --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          gh release download $env:RELEASE_TAG --pattern '*.zip' --pattern '*.tar.gz' --pattern '*.exe' --dir .tools/release-downloads
+          gh release download $env:RELEASE_TAG --pattern '*.zip' --pattern '*.tar.gz' --pattern '*.exe' --pattern '*.msix' --dir .tools/release-downloads
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/package-release.mjs checksums .tools/release-downloads .tools/SHA256SUMS.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
