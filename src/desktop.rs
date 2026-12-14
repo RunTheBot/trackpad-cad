@@ -301,9 +301,11 @@ fn gesture_art(gesture: Gesture) -> El {
         })
     });
     col()
+        .key("gesture-art")
         .w_full()
+        .max_w(560.)
         .aspect_ratio(280. / 188.)
-        .pixels(&images[gesture as usize])
+        .pixels_fit(&images[gesture as usize], rune::SurfaceFit::Fit)
         .role("img")
         .help(gesture_instruction(gesture))
 }
@@ -479,6 +481,7 @@ fn gesture_page(s: &Desktop, k: &Kit) -> El {
     let mut device = col()
         .grow(1.)
         .min_w(160.)
+        .max_w(560.)
         .gap(16.)
         .child(gesture_art(gesture))
         .child(muted("Gesture diagram", k));
@@ -503,14 +506,20 @@ fn gesture_page(s: &Desktop, k: &Kit) -> El {
                 .child(muted("Hold Shift and press Control twice to resume Auto.", k).w_full()),
         );
     }
-    row().w_full().gap(24.).center_y().child(device).child(
-        col()
-            .w(232.)
-            .px(16.)
-            .py(16.)
-            .fill(k.c.bg_base)
-            .child(gesture_inspector(s, k, gesture)),
-    )
+    row()
+        .w_full()
+        .max_w(816.)
+        .gap(24.)
+        .center_y()
+        .child(device)
+        .child(
+            col()
+                .w(232.)
+                .px(16.)
+                .py(16.)
+                .fill(k.c.bg_base)
+                .child(gesture_inspector(s, k, gesture)),
+        )
 }
 fn roll_filter_slider(s: &Desktop, k: &Kit, threshold: bool) -> El {
     let (key, name, value, max, step, display) = if threshold {
@@ -936,11 +945,17 @@ fn spec(size: (f32, f32)) -> AppSpec<Desktop> {
         )
     }
 }
+fn window_options() -> rune::WindowOptions {
+    rune::WindowOptions::default()
+        .always_on_top(true)
+        .max_size((1040., 760.))
+}
 pub fn run(app: Arc<App>, background: bool) -> anyhow::Result<()> {
     rune::set_app_id(crate::tray::APP_ID);
     rune::set_app_icon(include_bytes!("../assets/icon.png").to_vec())
         .map_err(anyhow::Error::msg)?;
     let desktop = rune::App::new(spec((940., 680.)))
+        .window_options(window_options())
         .color_scheme(ColorScheme::Dark)
         // These settings controls need no GPU effects. Avoid device/shader startup work.
         .cpu_first(CpuFirst::Only)
@@ -1116,6 +1131,27 @@ mod tests {
         press(&mut rt, "reset-motion");
         assert_eq!(rt.state.settings.orbit_speed, 3.);
         assert!(rt.state.settings.start_enabled);
+    }
+    #[test]
+    fn gesture_diagrams_keep_their_proportions_at_compact_and_fullscreen_sizes() {
+        let (_dir, original) = runtime();
+        for size in [(620., 620.), (940., 680.), (1040., 760.), (1920., 1080.)] {
+            let mut rt = Runtime::new(
+                Desktop::new(original.state.app.clone()),
+                view,
+                size,
+                Env::new(true, 1.),
+            );
+            rt.frame(0.);
+            for tab in ["tab-Motion", "gesture-Pan", "gesture-Zoom", "tab-Roll"] {
+                press(&mut rt, tab);
+                let ([x, y, width, height], _) = rt.presented("gesture-art").unwrap();
+                assert!(width > 0. && width <= 560.1);
+                assert!((width / height - 280. / 188.).abs() < 0.02);
+                assert!(x >= 0. && y >= 0. && x + width <= size.0 && y + height <= size.1);
+                assert!(rt.find("save-preferences").is_some());
+            }
+        }
     }
     #[test]
     fn small_window_keeps_navigation_and_save_actions_reachable() {

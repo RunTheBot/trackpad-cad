@@ -6,18 +6,33 @@ const out = new URL('../assets/gestures/', import.meta.url);
 await mkdir(out, { recursive: true });
 const arrow = 'fill="none" stroke="#62b6f3" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"';
 const touch = (x, y) => `<circle cx="${x}" cy="${y}" r="4.5" fill="#62b6f3" stroke="#edf1f5" stroke-width="1"/>`;
+// All marks share the trackpad's center, (140, 94). Arrowheads follow the
+// path tangent, with identical length and spread for every gesture.
+const head = (x, y, angle) => {
+  const a = angle * Math.PI / 180;
+  const back = [x - 7 * Math.cos(a), y - 7 * Math.sin(a)];
+  const p = (side) => `${back[0] + side * 4 * Math.sin(a)} ${back[1] - side * 4 * Math.cos(a)}`;
+  return `<path ${arrow} d="M${p(1)}L${x} ${y}L${p(-1)}"/>`;
+};
+const line = (x1, y1, x2, y2) => `<path ${arrow} d="M${x1} ${y1}L${x2} ${y2}"/>${head(x2, y2, Math.atan2(y2-y1, x2-x1)*180/Math.PI)}`;
+const arc = (start, end) => {
+  const point = (degrees) => [140 + 50 * Math.cos(degrees * Math.PI / 180), 94 + 50 * Math.sin(degrees * Math.PI / 180)];
+  const [sx, sy] = point(start);
+  const [ex, ey] = point(end);
+  return `<path ${arrow} d="M${sx} ${sy}A50 50 0 0 1 ${ex} ${ey}"/>${head(ex, ey, end + 90)}`;
+};
 const marks = {
-  orbit: `${touch(117, 89)}${touch(155, 89)}<path ${arrow} d="M81 67Q136 32 191 67M81 67l2-10m-2 10 11-1M191 67l-2-10m2 10-11-1"/><path ${arrow} opacity=".65" d="M137 111v18m-4-4 4 4 4-4"/>`,
-  pan: `${touch(117, 83)}${touch(155, 83)}<path ${arrow} d="M78 83H57l6-5m-6 5 6 5M195 83h21l-6-5m6 5-6 5M137 52V33l-5 6m5-6 5 6M137 115v18l-5-6m5 6 5-6"/>`,
-  zoom: `${touch(109, 93)}${touch(164, 67)}<path ${arrow} d="M91 104l-20 12 3-9m-3 9 10 1M181 56l20-12-3 9m3-9-10-1"/><path ${arrow} stroke-dasharray="2 6" opacity=".4" d="M121 88l30-15"/>`,
-  roll: `${touch(112, 106)}${touch(162, 58)}<path ${arrow} d="M101 57a47 38 0 0 1 82 29l-7-6m7 6 5-8M172 114a47 38 0 0 1-82-29l7 6m-7-6-5 8"/><circle cx="137" cy="84" r="2" fill="#62b6f3" opacity=".55"/>`,
+  orbit: `${touch(121, 94)}${touch(159, 94)}<path ${arrow} d="M84 68Q140 32 196 68M140 116V140"/>${head(84,68,147)}${head(196,68,33)}${head(140,140,90)}`,
+  pan: `${touch(121, 94)}${touch(159, 94)}${line(99,94,68,94)}${line(181,94,212,94)}${line(140,69,140,46)}${line(140,119,140,142)}`,
+  zoom: `${touch(115, 108)}${touch(165, 80)}${line(99,117,75,131)}${line(181,71,205,57)}<path ${arrow} stroke-dasharray="2 6" opacity=".4" d="M127 101L153 87"/>`,
+  roll: `${touch(118, 116)}${touch(162, 72)}${arc(-135,-15)}${arc(45,165)}<circle cx="140" cy="94" r="2" fill="#62b6f3" opacity=".55"/>`,
 };
 for (const [name, mark] of Object.entries(marks)) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="280" height="188" viewBox="0 0 280 188">
-  <rect x="22" y="16" width="236" height="146" rx="12" fill="#171a1d" stroke="#66727e" stroke-width="1.5"/>
-  <rect x="28" y="22" width="224" height="134" rx="8" fill="#20262c" stroke="#303841"/>
+  <rect x="22" y="21" width="236" height="146" rx="12" fill="#171a1d" stroke="#66727e" stroke-width="1.5"/>
+  <rect x="28" y="27" width="224" height="134" rx="8" fill="#20262c" stroke="#303841"/>
   ${mark}</svg>`;
   await writeFile(new URL(`${name}.svg`, out), svg);
-  await writeFile(new URL(`${name}.png`, out), new Resvg(svg, { fitTo: { mode: 'width', value: 560 } }).render().asPng());
+  await writeFile(new URL(`${name}.png`, out), new Resvg(svg, { fitTo: { mode: 'width', value: 1120 } }).render().asPng());
 }
 console.log('Generated four native trackpad gesture previews.');
