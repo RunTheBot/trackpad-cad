@@ -225,7 +225,11 @@ impl Capture {
 }
 impl Drop for Capture {
     fn drop(&mut self) {
-        self.stop();
+        // An explicitly stopped capture no longer owns a worker. Its Control may
+        // already belong to a replacement, so dropping it must not signal stop.
+        if self.thread.is_some() {
+            self.stop();
+        }
     }
 }
 
@@ -233,6 +237,47 @@ impl Drop for Capture {
 mod tests {
     use super::*;
     use crate::gesture::Contact;
+    #[test]
+    fn replacing_stopped_capture_does_not_stop_the_new_reader() {
+        let (tx, _) = broadcast::channel(64);
+        let mut capture = Capture::start(String::new(), tx.clone(), true);
+        let control = capture.control.clone();
+        // Exercise the same stop / assignment order as App::retry_capture.
+        for _ in 0..3 {
+            capture.stop();
+            assert!(control.stop.load(Ordering::Acquire));
+            capture =
+                Capture::restart_with_control(String::new(), tx.clone(), true, control.clone());
+            assert!(!control.stop.load(Ordering::Acquire));
+            assert!(Arc::ptr_eq(&capture.control, &control));
+        }
+    }
+    #[test]
+    fn dropping_live_capture_stops_and_joins_its_reader() {
+        let control = Arc::new(Control::default());
+        let status = Arc::new(Mutex::new(Status::default()));
+        let worker_control = control.clone();
+        let worker_status = status.clone();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let capture = Capture {
+            control: control.clone(),
+            status: status.clone(),
+            thread: Some(std::thread::spawn(move || {
+                worker_status.lock().unwrap().running = true;
+                started_tx.send(()).unwrap();
+                while !worker_control.stop.load(Ordering::Acquire) {
+                    std::thread::park_timeout(std::time::Duration::from_millis(1));
+                }
+                worker_status.lock().unwrap().running = false;
+            })),
+        };
+        started_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+        drop(capture);
+        assert!(control.stop.load(Ordering::Acquire));
+        assert!(!status.lock().unwrap().running);
+    }
     #[test]
     fn double_tap_does_not_publish_orbit_point_action() {
         let (mut sink, mut rx) = sink();
