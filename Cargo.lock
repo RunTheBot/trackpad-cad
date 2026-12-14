@@ -4139,6 +4139,8 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+ "windows",
+ "windows-numerics",
  "windows-sys 0.59.0",
  "winresource",
 ]

@@ -2,7 +2,7 @@ use crate::{config::Settings, server::App};
 use rune::{
     col, row, text, AppSpec, ColorScheme, CpuFirst, Cx, El, ScrollSpec, TextEdit, TextStyle, Tx,
 };
-use rune_kit::{Button, ButtonVariant, Kit, Slider, Switch, TextInput};
+use rune_kit::{Button, ButtonVariant, Kit, Slider, TextInput};
 use std::{
     sync::{atomic::Ordering, Arc},
     time::Duration,
@@ -50,7 +50,14 @@ enum Gesture {
     Roll,
 }
 
+#[cfg(windows)]
+mod glass;
+
 struct Desktop {
+    #[cfg(windows)]
+    glass: Option<glass::Glass>,
+    #[cfg(windows)]
+    window: Arc<std::sync::OnceLock<rune::WindowHandle>>,
     tray: crate::tray::TraySlot,
     app: Arc<App>,
     settings: Settings,
@@ -69,6 +76,10 @@ impl Desktop {
     fn new(app: Arc<App>) -> Self {
         let settings = app.settings.read().unwrap().clone();
         Self {
+            #[cfg(windows)]
+            window: Arc::default(),
+            #[cfg(windows)]
+            glass: None,
             tray: Arc::new(std::sync::Mutex::new(None)),
             toggle_key: TextEdit::new(&settings.toggle_key),
             linux_device: TextEdit::new(&settings.linux_device),
@@ -190,17 +201,30 @@ fn heading(value: &'static str, k: &Kit) -> El {
         .font(ui_type(16., 600.).lh(24.))
         .color(k.c.text_base)
 }
-// Use continuous curves on surfaces. Compact controls keep circular ends.
+const WINDOW_SIZE: (f32, f32) = (940., 680.);
+const FRAME_INSET: f32 = 8.;
 const PANEL_RADIUS: f32 = 24.;
 const RAIL_INSET: f32 = 12.;
-const ACTION_RADIUS: f32 = 16.;
+// Rune's continuous corner spans ~1.529 radii along each edge. Keep the
+// opposing curves tangent at the midpoint, even on short controls.
+const CORNER_REACH: f32 = 1.528_664_8;
+const ACTION_RADIUS: f32 = 16. / CORNER_REACH;
+const RAIL_RADIUS: f32 = RAIL_INSET + ACTION_RADIUS;
+const FRAME_RADIUS: f32 = RAIL_RADIUS + FRAME_INSET;
+
+fn glass_edge(surface: El, strength: f32) -> El {
+    surface.continuous_corners().border_gradient(
+        1.,
+        rune::Color::WHITE.alpha(strength),
+        rune::Color::WHITE.alpha(strength * 0.32),
+    )
+}
 
 fn panel(k: &Kit) -> El {
-    col()
-        .radius(PANEL_RADIUS)
-        .continuous_corners()
-        .fill(k.c.bg_base)
-        .border(1., k.c.text_base.alpha(0.06))
+    glass_edge(
+        col().radius(PANEL_RADIUS).fill(k.c.bg_base.alpha(0.82)),
+        0.14,
+    )
 }
 
 fn sidebar_item(name: &'static str, symbol: &'static rune::Icon, active: bool, k: &Kit) -> Button {
@@ -232,6 +256,10 @@ mod symbols {
             };
         };
     }
+    #[cfg(windows)]
+    symbol!(MINIMIZE, "M5 12H19");
+    #[cfg(windows)]
+    symbol!(CLOSE, "M5 5L19 19M5 19L19 5");
     symbol!(
         ORBIT,
         "M3 14C0 22 24 12 21 6C19 2 1 10 3 14ZM12 9a3 3 0 1 0 .01 0"
@@ -411,6 +439,44 @@ fn gesture_instruction(gesture: Gesture) -> &'static str {
         Gesture::Roll => "Twist two fingers to roll.",
     }
 }
+fn switch_row(k: &Kit, name: &'static str, checked: bool, toggle: fn(&mut Settings)) -> El {
+    let thumb = col()
+        .key("thumb")
+        .size(20., 16.)
+        .absolute(if checked { 18. } else { 2. }, 2.)
+        .radius(8. / CORNER_REACH)
+        .continuous_corners()
+        .fill(rune::Color::WHITE)
+        .motion(k.motion.control);
+    let track = k
+        .hover_surface(
+            col()
+                .key("control")
+                .size(40., 20.)
+                .radius(10. / CORNER_REACH)
+                .continuous_corners(),
+            if checked { k.c.bg_accent } else { k.c.layer_04 },
+            k.c.hover,
+            false,
+            true,
+        )
+        .motion(k.motion.control)
+        .child(thumb);
+    let content = row()
+        .w_full()
+        .center_y()
+        .gap(8.)
+        .child(label(name, k).grow(1.).a11y_hidden())
+        .child(k.focus_ring(track, 2., 2.).a11y_hidden());
+    rune_kit::headless::Switch::new(checked, content)
+        .label(name)
+        .on_toggle(move |s: &mut Desktop| {
+            toggle(&mut s.settings);
+            s.preview();
+        })
+        .build()
+}
+
 fn orbit_center_controls(s: &Desktop, k: &Kit) -> El {
     col()
         .w_full()
@@ -421,7 +487,8 @@ fn orbit_center_controls(s: &Desktop, k: &Kit) -> El {
                 .w_full()
                 .px(4.)
                 .py(4.)
-                .radius(20.)
+                .radius(ACTION_RADIUS + 4.)
+                .continuous_corners()
                 .fill(k.c.page)
                 .gap(4.)
                 .child(
@@ -438,6 +505,7 @@ fn orbit_center_controls(s: &Desktop, k: &Kit) -> El {
                         .build(k)
                         .h(32.)
                         .radius(ACTION_RADIUS)
+                        .continuous_corners()
                         .w(0.)
                         .grow(1.)
                         .key("auto-rotation-center"),
@@ -456,22 +524,20 @@ fn orbit_center_controls(s: &Desktop, k: &Kit) -> El {
                         .build(k)
                         .h(32.)
                         .radius(ACTION_RADIUS)
+                        .continuous_corners()
                         .w(0.)
                         .grow(1.)
                         .key("manual-rotation-center"),
                 ),
         )
         .child(
-            Switch::new(s.settings.show_orbit_point)
-                .label("Show orbit point")
-                .on_toggle(|s: &mut Desktop| {
-                    s.settings.show_orbit_point = !s.settings.show_orbit_point;
-                    s.preview();
-                })
-                .build(k)
-                .w_full()
-                .justify_between()
-                .key("show-orbit-point"),
+            switch_row(
+                k,
+                "Show orbit point",
+                s.settings.show_orbit_point,
+                |prefs| prefs.show_orbit_point = !prefs.show_orbit_point,
+            )
+            .key("show-orbit-point"),
         )
 }
 fn gesture_inspector(s: &Desktop, k: &Kit, gesture: Gesture) -> El {
@@ -514,31 +580,19 @@ fn gesture_inspector(s: &Desktop, k: &Kit, gesture: Gesture) -> El {
         Gesture::Orbit => {
             controls = controls
                 .child(
-                    Switch::new(s.settings.invert_orbit)
-                        .label("Invert orbit")
-                        .on_toggle(|s: &mut Desktop| {
-                            s.settings.invert_orbit = !s.settings.invert_orbit;
-                            s.preview();
-                        })
-                        .build(k)
-                        .w_full()
-                        .justify_between()
-                        .key("invert-orbit"),
+                    switch_row(k, "Invert orbit", s.settings.invert_orbit, |prefs| {
+                        prefs.invert_orbit = !prefs.invert_orbit
+                    })
+                    .key("invert-orbit"),
                 )
                 .child(orbit_center_controls(s, k))
         }
         Gesture::Pan => {
             controls = controls.child(
-                Switch::new(s.settings.invert_pan)
-                    .label("Invert pan")
-                    .on_toggle(|s: &mut Desktop| {
-                        s.settings.invert_pan = !s.settings.invert_pan;
-                        s.preview();
-                    })
-                    .build(k)
-                    .w_full()
-                    .justify_between()
-                    .key("invert-pan"),
+                switch_row(k, "Invert pan", s.settings.invert_pan, |prefs| {
+                    prefs.invert_pan = !prefs.invert_pan
+                })
+                .key("invert-pan"),
             )
         }
         Gesture::Roll => {
@@ -693,6 +747,9 @@ fn connection_page(s: &Desktop, k: &Kit) -> El {
             Button::new("Retry trackpad capture")
                 .on_press(|s: &mut Desktop| s.app.retry_capture())
                 .build(k)
+                .h(32.)
+                .radius(ACTION_RADIUS)
+                .continuous_corners()
                 .key("retry-capture"),
         );
     for error in [&status.capture_error, &status.service_error]
@@ -729,8 +786,7 @@ fn advanced_page(s: &Desktop, k: &Kit) -> El {
         .child(setting_row("Toggle key",TextInput::new(&s.toggle_key).label("Toggle key").width(Some(160.))
             .on_edit(|s: &mut Desktop|&mut s.toggle_key).on_change(|s: &mut Desktop,_|s.preview()).build(k).key("toggle-key"),k))
         .child(muted("Use F1–F24 or an uppercase letter. The key toggles navigation while Onshape is focused.",k))
-        .child(Switch::new(s.settings.start_enabled).label("Start enabled")
-            .on_toggle(|s: &mut Desktop| { s.settings.start_enabled = !s.settings.start_enabled; s.preview(); }).build(k).w_full().justify_between().key("start-enabled"));
+        .child(switch_row(k, "Start enabled", s.settings.start_enabled, |prefs| prefs.start_enabled = !prefs.start_enabled).key("start-enabled"));
     if cfg!(target_os = "linux") {
         preferences = preferences
             .child(setting_row(
@@ -775,10 +831,97 @@ fn advanced_page(s: &Desktop, k: &Kit) -> El {
                 .variant(ButtonVariant::GhostMuted)
                 .on_press(|_: &mut Desktop, tx: &mut Tx| tx.quit())
                 .build(k)
+                .h(32.)
+                .radius(ACTION_RADIUS)
+                .continuous_corners()
                 .key("quit-app"),
         )
 }
-fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
+#[cfg(windows)]
+fn minimize_window(s: &mut Desktop) {
+    use rune::raw_window_handle::RawWindowHandle;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindowAsync, SW_MINIMIZE};
+
+    // Rune treats fixed borderless windows as HUDs and ignores Tx::minimize.
+    // Its WindowHandle is refreshed across native close/reopen cycles.
+    if let Some(window) = s.window.get() {
+        let result = window.with_raw_handle(|handle| {
+            if let RawWindowHandle::Win32(win) = handle.as_raw() {
+                // SAFETY: Rune lends the live HWND only for this callback.
+                unsafe { ShowWindowAsync(win.hwnd.get() as _, SW_MINIMIZE) != 0 }
+            } else {
+                false
+            }
+        });
+        if !matches!(result, Ok(true)) {
+            tracing::warn!("Could not minimize the settings window");
+        }
+    }
+}
+
+#[cfg(windows)]
+fn window_controls(k: &Kit) -> El {
+    use rune_kit::{IconButton, IconButtonVariant};
+    let controls = row()
+        .key("window-controls")
+        .no_window_drag()
+        .h(40.)
+        .px(4.)
+        .py(4.)
+        .gap(4.)
+        .radius(ACTION_RADIUS + 4.)
+        .fill(rune::Color::WHITE.alpha(0.065))
+        .child(
+            IconButton::new(&symbols::MINIMIZE)
+                .variant(IconButtonVariant::Ghost)
+                .label("Minimize")
+                .help("Minimize")
+                .on_press(minimize_window)
+                .build(k)
+                .size(36., 32.)
+                .radius(ACTION_RADIUS)
+                .continuous_corners()
+                .key("window-minimize"),
+        )
+        .child(
+            IconButton::new(&symbols::CLOSE)
+                .variant(IconButtonVariant::GhostDanger)
+                .label("Close")
+                .help("Close")
+                .on_press(|_: &mut Desktop, tx: &mut Tx| tx.close_window())
+                .build(k)
+                .size(36., 32.)
+                .radius(ACTION_RADIUS)
+                .continuous_corners()
+                .key("window-close"),
+        );
+    glass_edge(controls, 0.2)
+}
+
+fn frame(s: &Desktop, k: &Kit, cx: &Cx<Desktop>) -> El {
+    let base = row()
+        .key("desktop")
+        .w_full()
+        .h_full()
+        .px(FRAME_INSET)
+        .py(FRAME_INSET);
+    #[cfg(not(windows))]
+    let _ = s;
+    if !cfg!(windows) {
+        return base.fill(k.c.page);
+    }
+    let frame = glass_edge(base.radius(FRAME_RADIUS), 0.32);
+    #[cfg(windows)]
+    let active = s.glass.is_some();
+    #[cfg(not(windows))]
+    let active = false;
+    if cx.system_reduced_transparency() || !active {
+        return frame.fill(k.c.page);
+    }
+    frame.gradient(k.c.page.alpha(0.56), k.c.page.alpha(0.72))
+}
+
+fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
     let k = theme();
     let (state, color) = if s.status.service_error.is_some() {
         ("Bridge error", k.c.danger.fg)
@@ -834,7 +977,8 @@ fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
                 .h(36.)
                 .px(12.)
                 .gap(10.)
-                .radius(18.)
+                .radius(18. / CORNER_REACH)
+                .continuous_corners()
                 .key(key),
         );
     }
@@ -864,7 +1008,8 @@ fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
                 .h(36.)
                 .px(12.)
                 .gap(10.)
-                .radius(18.)
+                .radius(18. / CORNER_REACH)
+                .continuous_corners()
                 .key(key),
         );
     }
@@ -890,26 +1035,33 @@ fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
     } else {
         ""
     };
-    row()
-        .key("desktop")
-        .w_full()
-        .h_full()
-        .fill(k.c.page)
-        .px(8.)
-        .py(8.)
+    let header = row().key("window-header").w_full().window_drag().child(
+        col()
+            .grow(1.)
+            .gap(4.)
+            .child(
+                text(title)
+                    .font(ui_type(30., 600.).lh(36.))
+                    .color(k.c.text_base),
+            )
+            .child(label(instruction, &k).color(k.c.text_muted)),
+    );
+    #[cfg(windows)]
+    let header = header.child(window_controls(&k));
+    frame(s, &k, cx)
         .child(
-            col()
+            glass_edge(col(), 0.18)
                 .w(164.)
                 .h_full()
                 .px(RAIL_INSET)
                 .py(RAIL_INSET)
                 .gap(24.)
-                .radius(RAIL_INSET + ACTION_RADIUS)
-                .continuous_corners()
-                .border(1., k.c.text_base.alpha(0.07))
-                .fill(k.c.bg_deep)
+                .radius(RAIL_RADIUS)
+                .fill(k.c.bg_deep.alpha(0.72))
+                .gradient(rune::Color::WHITE.alpha(0.045), rune::Color::TRANSPARENT)
                 .child(
                     row()
+                        .window_drag()
                         .center_y()
                         .gap(8.)
                         .child(col().w(36.).h(36.).pixels(logo))
@@ -945,6 +1097,7 @@ fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
                                 .w_full()
                                 .h(32.)
                                 .radius(ACTION_RADIUS)
+                                .continuous_corners()
                                 .key("toggle-navigation")
                                 .help(format!(
                                     "{} toggles navigation in Onshape",
@@ -961,16 +1114,7 @@ fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
                 .px(16.)
                 .py(12.)
                 .gap(20.)
-                .child(
-                    col()
-                        .gap(4.)
-                        .child(
-                            text(title)
-                                .font(ui_type(30., 600.).lh(36.))
-                                .color(k.c.text_base),
-                        )
-                        .child(label(instruction, &k).color(k.c.text_muted)),
-                )
+                .child(header)
                 .child(
                     col()
                         .key("page-scroll")
@@ -1002,6 +1146,7 @@ fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
                                 .build(&k)
                                 .h(32.)
                                 .radius(ACTION_RADIUS)
+                                .continuous_corners()
                                 .key("reset-motion"),
                         )
                         .child(
@@ -1012,6 +1157,7 @@ fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
                                 .build(&k)
                                 .h(32.)
                                 .radius(ACTION_RADIUS)
+                                .continuous_corners()
                                 .key("save-preferences"),
                         ),
                 ),
@@ -1054,20 +1200,40 @@ fn spec(size: (f32, f32)) -> AppSpec<Desktop> {
 fn window_options() -> rune::WindowOptions {
     rune::WindowOptions::default()
         .always_on_top(true)
-        .max_size((1040., 760.))
+        .min_size(WINDOW_SIZE)
+        .max_size(WINDOW_SIZE)
+        .resizable(false)
+        .borderless(cfg!(windows))
+        .transparent(cfg!(windows))
+        .windows(|options| options.composition_topmost(true))
+}
+fn settings_window(state: &Desktop) -> rune::App<Desktop> {
+    let desktop = rune::App::new(spec(WINDOW_SIZE))
+        .window_options(window_options())
+        .color_scheme(ColorScheme::Dark)
+        // Transparent Windows surfaces use DirectComposition. Other platforms
+        // can keep the opaque window on the CPU renderer.
+        .cpu_first(CpuFirst::Only)
+        .args(Vec::<String>::new());
+    #[cfg(windows)]
+    let desktop = desktop.on_window_geometry(glass::update).on_window({
+        let slot = state.window.clone();
+        move |handle| {
+            let _ = slot.set(handle.clone());
+        }
+    });
+    #[cfg(not(windows))]
+    let _ = state;
+    desktop
 }
 pub fn run(app: Arc<App>, background: bool) -> anyhow::Result<()> {
     rune::set_app_id(crate::tray::APP_ID);
     rune::set_app_icon(include_bytes!("../assets/icon.png").to_vec())
         .map_err(anyhow::Error::msg)?;
-    let desktop = rune::App::new(spec((940., 680.)))
-        .window_options(window_options())
-        .color_scheme(ColorScheme::Dark)
-        // These settings controls need no GPU effects. Avoid device/shader startup work.
-        .cpu_first(CpuFirst::Only)
-        .args(Vec::<String>::new())
+    let mut state = Desktop::new(app.clone());
+    let desktop = settings_window(&state)
         .keep_running()
-        // Retain the CPU window for reopening. Rune's release_gpu_when_closed clears
+        // Retain the window for reopening. Rune's release_gpu_when_closed clears
         // built_ids without invalidating its generation; a pending hidden poll then panics.
         .on_close(|s: &mut Desktop, tx| {
             if !crate::tray::host_shown(&s.tray) {
@@ -1080,13 +1246,9 @@ pub fn run(app: Arc<App>, background: bool) -> anyhow::Result<()> {
     } else {
         desktop
     };
-    let state_tray = tray.clone();
+    state.tray = tray.clone();
     let result = desktop
-        .init(move || {
-            let mut state = Desktop::new(app);
-            state.tray = state_tray;
-            state
-        })
+        .init(move || state)
         .try_run()
         .map_err(anyhow::Error::msg);
     // Break the callback's Arc cycle and remove the native tray icon before returning.
@@ -1097,6 +1259,13 @@ pub fn run(app: Arc<App>, background: bool) -> anyhow::Result<()> {
 /// Render the desktop UI without starting capture or the loopback service.
 #[cfg(any(debug_assertions, feature = "ui-tooling"))]
 pub fn preview(app: Arc<App>, args: Vec<String>, size: (f32, f32)) -> anyhow::Result<()> {
+    if args.is_empty() {
+        let state = Desktop::new(app);
+        return settings_window(&state)
+            .init(move || state)
+            .try_run()
+            .map_err(anyhow::Error::msg);
+    }
     rune::App::new(spec(size))
         .color_scheme(ColorScheme::Dark)
         .cpu_first(CpuFirst::Only)
@@ -1113,12 +1282,32 @@ mod tests {
     fn runtime() -> (tempfile::TempDir, Runtime<Desktop>) {
         let dir = tempfile::tempdir().unwrap();
         let app = App::new(Store::open(dir.path(), None).unwrap(), true);
-        let mut rt = Runtime::new(Desktop::new(app), view, (940., 680.), Env::new(true, 1.));
+        let mut rt = Runtime::new(Desktop::new(app), view, WINDOW_SIZE, Env::new(true, 1.));
         rt.frame(0.);
         (dir, rt)
     }
     fn press(rt: &mut Runtime<Desktop>, key: &str) {
         rt.click(key);
+    }
+    #[test]
+    fn settings_window_has_one_logical_size() {
+        let options = window_options();
+        assert!(!options.resizable);
+        assert_eq!(options.min_size, Some(WINDOW_SIZE));
+        assert_eq!(options.max_size, Some(WINDOW_SIZE));
+        assert_eq!(options.borderless, cfg!(windows));
+        assert_eq!(options.transparent, cfg!(windows));
+    }
+    #[cfg(windows)]
+    #[test]
+    fn custom_caption_keeps_close_separate_from_quit() {
+        let (_dir, mut rt) = runtime();
+        let ([x, y, w, h], _) = rt.presented("window-minimize").unwrap();
+        let ([right, top, width, height], _) = rt.presented("window-close").unwrap();
+        assert!(x + w <= right && right + width <= WINDOW_SIZE.0);
+        assert!(y == top && height == h && h >= 32.);
+        press(&mut rt, "window-close");
+        assert_eq!(rt.take_shell_request(), Some(rune::Shell::Close));
     }
     #[test]
     fn selecting_a_gesture_edits_only_its_own_sensitivity() {

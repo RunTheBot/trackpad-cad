@@ -33,7 +33,8 @@ enum Command {
     /// Render a Rune UI preview using temporary preferences, without capture or a server.
     #[cfg(any(debug_assertions, feature = "ui-tooling"))]
     UiPreview {
-        output: PathBuf,
+        /// PNG path. Omit to inspect the native frame and system glass in a live window.
+        output: Option<PathBuf>,
         #[arg(long)]
         tree: Option<PathBuf>,
         #[arg(long, default_value="motion", value_parser=["motion","pan","zoom","roll","connection","advanced"])]
@@ -63,6 +64,13 @@ fn main() -> Result<()> {
     {
         let directory = tempfile::tempdir()?;
         let app = App::new(Store::open(directory.path(), None)?, true);
+        let Some(output) = output else {
+            return trackpad_cad::desktop::preview(
+                app,
+                Vec::new(),
+                (*width as f32, *height as f32),
+            );
+        };
         let mut ui_args = vec![
             "--snap".into(),
             output.to_string_lossy().into_owned(),
