@@ -1,5 +1,7 @@
 # TrackPad CAD 2
 
+[Download the latest desktop app](https://github.com/RunTheBot/trackpad-cad/releases/latest) · [Install the Chrome extension](https://chromewebstore.google.com/detail/djnepmpajpmapmcnahibaiigcgdlbida)
+
 TrackPad CAD is licensed under [Creative Commons Attribution–NonCommercial–ShareAlike 4.0 International (CC BY-NC-SA 4.0)](LICENSE). Third-party components retain their respective licenses; see [THIRD_PARTY.md](THIRD_PARTY.md).
 
 A Rust rewrite of TrackPad CAD, focused on native trackpad navigation in Onshape. One compiled application owns contact capture, gesture recognition, settings, diagnostics, and the local six-axis navigation service. There is no PowerShell, runtime C# compilation, extracted script payload, or .NET dependency.
@@ -8,7 +10,7 @@ A Rust rewrite of TrackPad CAD, focused on native trackpad navigation in Onshape
 
 ## Run
 
-Download the package for your computer from [Releases](https://github.com/RunTheBot/trackpad-cad/releases):
+Download the package for your computer from [latest downloads](https://github.com/RunTheBot/trackpad-cad/releases/latest) and install the [Chrome Web Store extension](https://chromewebstore.google.com/detail/djnepmpajpmapmcnahibaiigcgdlbida):
 
 | Platform | Package | Launch after extracting | Testing status |
 | --- | --- | --- | --- |
@@ -34,7 +36,7 @@ cargo run --release
 The app opens a native desktop window built with [Rune](https://github.com/anomalyco/rune). Motion, Roll, Connection, and Advanced pages contain speed controls, adjustable roll recognition, independent smoothing, live connection status, and preferences. For subsequent launches, run `target/release/trackpad-cad` (`trackpad-cad.exe` on Windows). No browser window, Node.js, or separate web build is needed for the interface. The loopback service on port 17831 connects to Onshape in the background.
 
 1. Exit the old TrackPad CAD tray app; it uses the same local port.
-2. In Chrome, Edge, or another Chromium browser, open the extensions page, enable developer mode, and load this repository's **extension** directory using **Load unpacked**. Remove/disable the old TrackPad CAD detector extension.
+2. Install the [TrackPad CAD extension from the Chrome Web Store](https://chromewebstore.google.com/detail/djnepmpajpmapmcnahibaiigcgdlbida). For local development, open your Chromium browser's extensions page, enable developer mode, and load this repository's **extension** directory using **Load unpacked**. Remove/disable the old TrackPad CAD detector extension and avoid enabling duplicate copies of the helper.
 3. Reload your Onshape document. Allow loopback/local-network access if your browser requests it.
 4. Enable navigation in the desktop window or press **F8** while Onshape is focused. Hover over `canvas#canvas` in the graphics area.
 
