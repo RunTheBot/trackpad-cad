@@ -1,6 +1,6 @@
 // Generated assets are checked in so Cargo and CI never need Node dependencies.
 import { Resvg } from '@resvg/resvg-js';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 const root = new URL('../assets/', import.meta.url);
 const svg = await readFile(new URL('icon.svg', root));
 const tray = await readFile(new URL('tray.svg', root));
@@ -9,6 +9,11 @@ const render = (source, size) => new Resvg(source, {
 }).render().asPng();
 await writeFile(new URL('icon.png', root), render(svg, 256));
 await writeFile(new URL('tray.png', root), render(tray, 44));
+const extensionIcons = new URL('../extension/icons/', import.meta.url);
+await mkdir(extensionIcons, { recursive: true });
+for (const size of [16, 32, 48, 128]) {
+  await writeFile(new URL(`icon-${size}.png`, extensionIcons), render(svg, size));
+}
 const sizes = [16, 24, 32, 48, 64, 128, 256];
 const images = sizes.map(size => render(svg, size));
 const header = Buffer.alloc(6 + sizes.length * 16);
@@ -36,4 +41,4 @@ const icns = Buffer.alloc(8);
 icns.write('icns');
 icns.writeUInt32BE(8 + entries.reduce((sum, entry) => sum + entry.length, 0), 4);
 await writeFile(new URL('icon.icns', root), Buffer.concat([icns, ...entries]));
-console.log('Generated PNG, Windows ICO, macOS ICNS and template tray icon.');
+console.log('Generated app, extension, Windows, macOS and tray icons.');
