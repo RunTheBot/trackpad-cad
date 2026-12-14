@@ -1,6 +1,7 @@
 {
   "name": "trackpad-cad-assets",
   "private": true,
+  "license": "CC-BY-NC-SA-4.0",
   "description": "Optional native-app artwork tools; not needed to build or run the Rust app",
   "scripts": { "icons": "node scripts/build-icons.mjs", "gestures": "node scripts/build-gesture-art.mjs" },
   "devDependencies": { "@resvg/resvg-js": "2.6.2" }

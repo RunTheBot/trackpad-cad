@@ -1,5 +1,7 @@
 # TrackPad CAD 2
 
+TrackPad CAD is licensed under [Creative Commons Attribution–NonCommercial–ShareAlike 4.0 International (CC BY-NC-SA 4.0)](LICENSE). Third-party components retain their respective licenses; see [THIRD_PARTY.md](THIRD_PARTY.md).
+
 A Rust rewrite of TrackPad CAD, focused on native trackpad navigation in Onshape. One compiled application owns contact capture, gesture recognition, settings, diagnostics, and the local six-axis navigation service. There is no PowerShell, runtime C# compilation, extracted script payload, or .NET dependency.
 
 **The browser is not the input device.** Rust reads individual trackpad contacts through an OS adapter. The relative angle between two contacts produces roll around the screen normal. The small browser helper connects Onshape's existing 3Dconnexion navigation client to this app and reports which canvas is active. It does not infer motion from wheel events or synthesize mouse drags.

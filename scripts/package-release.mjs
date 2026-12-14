@@ -93,6 +93,8 @@ async function pack(tag, name, target, metadataFile, output, docs) {
   // Never delete or reuse an existing staging tree, which could contain stale files.
   await fs.mkdir(stage, { recursive: false });
   for (const file of ['README.md', 'THIRD_PARTY.md']) await copy(path.join(docs, file), path.join(stage, file));
+  // Older release tags predate the project license file.
+  if (await exists(path.join(docs, 'LICENSE'))) await copy(path.join(docs, 'LICENSE'), path.join(stage, 'LICENSE'));
   await copy('Cargo.lock', path.join(stage, 'Cargo.lock'));
   await copy('extension', path.join(stage, 'extension'));
   await notices(metadata, path.join(stage, 'licenses'));
