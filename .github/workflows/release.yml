@@ -129,7 +129,7 @@ jobs:
         if: runner.os == 'Windows'
         run: node --test ../tooling/tests/windows-archive.test.mjs
       - name: Refresh workspace package lockfile metadata
-        run: cargo update --workspace --offline
+        run: cargo update --workspace
       - name: Build optimized executable
         run: cargo build --locked --release --target '${{ matrix.target }}'
       - name: Verify executable and package it
