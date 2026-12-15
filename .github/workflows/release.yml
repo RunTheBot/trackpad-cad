@@ -80,6 +80,8 @@ jobs:
           test "$previous_sha" = "$(git rev-parse HEAD)"
       - name: Test tagged browser helper
         run: node --test tests/helper.test.cjs
+      - name: Test Fusion add-in shortcuts
+        run: python3 -B tests/fusion_addin_test.py
 
   build:
     name: Package ${{ matrix.platform }}

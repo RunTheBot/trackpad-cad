@@ -1,0 +1,433 @@
+//! Fusion camera adapter. The add-in owns API calls; gesture math stays in Rust.
+use crate::{capture::Control, config::Settings, gesture::Motion, navigation::View};
+use anyhow::{Result, ensure};
+use glam::{DMat4, DVec3};
+use serde::{Deserialize, Serialize};
+use std::{
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
+use tokio::sync::broadcast;
+
+const LEASE: Duration = Duration::from_millis(250);
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Camera {
+    pub eye: [f64; 3],
+    pub target: [f64; 3],
+    pub up: [f64; 3],
+    pub width: f64,
+    pub height: f64,
+    pub perspective: bool,
+}
+impl Camera {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.eye
+                .iter()
+                .chain(&self.target)
+                .chain(&self.up)
+                .chain([&self.width, &self.height])
+                .all(|n| n.is_finite() && n.abs() < 1e15),
+            "Invalid Fusion camera values."
+        );
+        ensure!(
+            self.width > 1e-8 && self.height > 1e-8,
+            "Invalid Fusion camera extents."
+        );
+        let z = DVec3::from_array(self.eye) - DVec3::from_array(self.target);
+        ensure!(
+            z.length() > 1e-8 && DVec3::from_array(self.up).cross(z.normalize()).length() > 1e-8,
+            "Invalid Fusion camera orientation."
+        );
+        Ok(())
+    }
+    pub fn apply(&self, motion: Motion, settings: &Settings, pivot: [f64; 3]) -> Result<Self> {
+        self.validate()?;
+        let eye = DVec3::from_array(self.eye);
+        let distance = eye.distance(DVec3::from_array(self.target));
+        let z = (eye - DVec3::from_array(self.target)).normalize();
+        let x = DVec3::from_array(self.up).cross(z).normalize();
+        let y = z.cross(x).normalize();
+        let view = View {
+            affine: DMat4::from_cols(x.extend(0.), y.extend(0.), z.extend(0.), eye.extend(1.))
+                .to_cols_array(),
+            model: [
+                self.target[0],
+                self.target[1],
+                self.target[2],
+                self.target[0],
+                self.target[1],
+                self.target[2],
+            ],
+            extents: [
+                -self.width / 2.,
+                -self.height / 2.,
+                -1.,
+                self.width / 2.,
+                self.height / 2.,
+                1.,
+            ],
+            perspective: self.perspective,
+            pivot: Some(pivot),
+        };
+        // Zoom moves the eye toward the target; it must not move the target too.
+        let (without_zoom, _) = view.apply(Motion { zoom: 0., ..motion }, settings)?;
+        let target_frame = DMat4::from_cols_array(&without_zoom);
+        let target = target_frame.w_axis.truncate() - target_frame.z_axis.truncate() * distance;
+        let (affine, extents) = view.apply(motion, settings)?;
+        let frame = DMat4::from_cols_array(&affine);
+        let result = Self {
+            eye: frame.w_axis.truncate().to_array(),
+            target: target.to_array(),
+            up: frame.y_axis.truncate().to_array(),
+            width: extents[3] - extents[0],
+            height: extents[4] - extents[1],
+            perspective: self.perspective,
+        };
+        result.validate()?;
+        // Do not cross the focal plane on a large perspective pinch.
+        ensure!(
+            !self.perspective
+                || (DVec3::from_array(result.eye) - target).dot(frame.z_axis.truncate()) > 1e-8,
+            "Fusion zoom reached its focal plane."
+        );
+        Ok(result)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Frame {
+    pub session: String,
+    pub context: String,
+    pub active: bool,
+    #[serde(default)]
+    pub shift: bool,
+    #[serde(default)]
+    pub toggle: bool,
+    #[serde(default)]
+    pub resume_auto: bool,
+    pub camera: Option<Camera>,
+    pub pick: Option<[f64; 3]>,
+}
+impl Frame {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.session.len() == 32 && self.session.bytes().all(|b| b.is_ascii_hexdigit()),
+            "Invalid Fusion session."
+        );
+        ensure!(
+            self.context.len() <= 1024,
+            "Invalid Fusion document identity."
+        );
+        if let Some(camera) = &self.camera {
+            camera.validate()?;
+        }
+        ensure!(
+            !self.active || (self.camera.is_some() && !self.context.is_empty()),
+            "Missing active Fusion camera."
+        );
+        ensure!(
+            self.pick
+                .iter()
+                .flatten()
+                .all(|n| n.is_finite() && n.abs() < 1e15),
+            "Invalid Fusion orbit point."
+        );
+        Ok(())
+    }
+}
+
+pub struct Bridge {
+    motions: broadcast::Receiver<Motion>,
+    session: String,
+    context: String,
+    seen: Option<Instant>,
+    active: bool,
+    pub shift: bool,
+    pivot: Option<[f64; 3]>,
+    gesture_pivot: Option<[f64; 3]>,
+    generation: u64,
+}
+impl Bridge {
+    pub fn new(motions: &broadcast::Sender<Motion>) -> Self {
+        Self {
+            motions: motions.subscribe(),
+            session: String::new(),
+            context: String::new(),
+            seen: None,
+            active: false,
+            shift: false,
+            pivot: None,
+            gesture_pivot: None,
+            generation: 0,
+        }
+    }
+    pub fn connected(&self) -> bool {
+        self.seen.is_some_and(|seen| seen.elapsed() < LEASE)
+    }
+    pub fn active(&self) -> bool {
+        self.active && self.connected()
+    }
+    pub fn update(&mut self, frame: &Frame) {
+        let changed = self.session != frame.session || self.context != frame.context;
+        if changed {
+            self.pivot = None;
+            self.gesture_pivot = None;
+        }
+        if changed || !self.active() || !frame.active {
+            while let Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) =
+                self.motions.try_recv()
+            {}
+            self.gesture_pivot = None;
+        }
+        self.session.clone_from(&frame.session);
+        self.context.clone_from(&frame.context);
+        self.active = frame.active;
+        self.shift = frame.shift;
+        self.seen = Some(Instant::now());
+        if frame.active {
+            if let Some(pick) = frame.pick {
+                self.pivot = Some(pick);
+                self.gesture_pivot = None;
+            }
+            if frame.resume_auto {
+                self.pivot = None;
+                self.gesture_pivot = None;
+            }
+        }
+    }
+    pub fn camera(
+        &mut self,
+        frame: &Frame,
+        settings: &Settings,
+        control: &Control,
+        allowed: bool,
+    ) -> Result<Option<Camera>> {
+        let generation = control.generation.load(Ordering::Acquire);
+        if generation != self.generation {
+            self.gesture_pivot = None;
+            self.generation = generation;
+        }
+        let down = control.contacts_down.load(Ordering::Acquire);
+        let mut pending = Motion::default();
+        loop {
+            match self.motions.try_recv() {
+                Ok(motion) if allowed && down && motion.generation == generation => {
+                    pending.accumulate(motion)
+                }
+                Ok(_) => {}
+                Err(broadcast::error::TryRecvError::Lagged(_)) => {
+                    pending = Motion::default();
+                }
+                Err(_) => break,
+            }
+        }
+        if !allowed || !down {
+            self.gesture_pivot = None;
+            return Ok(None);
+        }
+        let Some(camera) = &frame.camera else {
+            return Ok(None);
+        };
+        if pending.is_zero() {
+            return Ok(None);
+        }
+        let pivot = *self
+            .gesture_pivot
+            .get_or_insert(if settings.auto_rotation_center {
+                camera.target
+            } else {
+                self.pivot.unwrap_or(camera.target)
+            });
+        let camera = camera.apply(pending, settings, pivot)?;
+        if !control.contacts_down.load(Ordering::Acquire)
+            || control.generation.load(Ordering::Acquire) != generation
+        {
+            return Ok(None);
+        }
+        Ok(Some(camera))
+    }
+}
+
+const ADDIN: &[(&str, &str)] = &[
+    (
+        "TrackpadCAD.py",
+        include_str!("../fusion/TrackpadCAD/TrackpadCAD.py"),
+    ),
+    (
+        "TrackpadCAD.manifest",
+        include_str!("../fusion/TrackpadCAD/TrackpadCAD.manifest"),
+    ),
+    ("bridge.py", include_str!("../fusion/TrackpadCAD/bridge.py")),
+    (
+        "native_input.py",
+        include_str!("../fusion/TrackpadCAD/native_input.py"),
+    ),
+];
+pub fn install(directory: Option<std::path::PathBuf>) -> Result<std::path::PathBuf> {
+    let root = match directory {
+        Some(root) => root,
+        None => {
+            ensure!(
+                cfg!(any(windows, target_os = "macos")),
+                "Fusion is available on Windows and macOS."
+            );
+            dirs::config_dir()
+                .ok_or_else(|| anyhow::anyhow!("No user configuration directory."))?
+                .join("Autodesk/Autodesk Fusion 360/API/AddIns/TrackpadCAD")
+        }
+    };
+    std::fs::create_dir_all(&root)?;
+    for (name, content) in ADDIN {
+        std::fs::write(root.join(name), content)?;
+    }
+    Ok(root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn camera() -> Camera {
+        Camera {
+            eye: [0., 0., 10.],
+            target: [0.; 3],
+            up: [0., 1., 0.],
+            width: 20.,
+            height: 12.,
+            perspective: false,
+        }
+    }
+    #[test]
+    fn orbit_and_roll_preserve_distance_and_manual_pivot() {
+        let c = camera();
+        let pivot = [2., 1., 0.];
+        let out = c
+            .apply(
+                Motion {
+                    orbit_y: 0.1,
+                    roll: 0.2,
+                    ..Motion::default()
+                },
+                &Settings::default(),
+                pivot,
+            )
+            .unwrap();
+        let distance =
+            |point: [f64; 3]| DVec3::from_array(point).distance(DVec3::from_array(pivot));
+        assert!((distance(c.eye) - distance(out.eye)).abs() < 1e-10);
+        assert!(
+            (DVec3::from_array(out.eye).distance(DVec3::from_array(out.target)) - 10.).abs()
+                < 1e-10
+        );
+        assert!((DVec3::from_array(out.up).length() - 1.).abs() < 1e-10);
+    }
+    #[test]
+    fn pan_and_both_zoom_modes_preserve_projection() {
+        let c = camera();
+        let s = Settings::default();
+        let out = c
+            .apply(
+                Motion {
+                    pan_x: 1.,
+                    ..Motion::default()
+                },
+                &s,
+                c.target,
+            )
+            .unwrap();
+        assert!((out.eye[0] + 0.4).abs() < 1e-10);
+        assert_eq!(out.target[0], out.eye[0]);
+        let out = c
+            .apply(
+                Motion {
+                    zoom: 0.2,
+                    ..Motion::default()
+                },
+                &s,
+                c.target,
+            )
+            .unwrap();
+        assert!(out.width < c.width);
+        assert_eq!(out.eye, c.eye);
+        let c = Camera {
+            perspective: true,
+            ..c
+        };
+        let out = c
+            .apply(
+                Motion {
+                    zoom: 0.2,
+                    ..Motion::default()
+                },
+                &s,
+                c.target,
+            )
+            .unwrap();
+        assert!(out.eye[2] < c.eye[2]);
+        assert_eq!(out.target, c.target);
+    }
+    #[test]
+    fn release_and_lost_focus_discard_queued_motion() {
+        let (tx, _) = broadcast::channel(64);
+        let mut bridge = Bridge::new(&tx);
+        let control = Control::default();
+        control.contacts_down.store(true, Ordering::Release);
+        let frame = Frame {
+            session: "a".repeat(32),
+            context: "doc".into(),
+            active: true,
+            shift: false,
+            toggle: false,
+            resume_auto: false,
+            camera: Some(camera()),
+            pick: None,
+        };
+        bridge.update(&frame);
+        tx.send(Motion {
+            orbit_x: 0.1,
+            ..Motion::default()
+        })
+        .unwrap();
+        control.generation.store(1, Ordering::Release);
+        assert!(
+            bridge
+                .camera(&frame, &Settings::default(), &control, true)
+                .unwrap()
+                .is_none()
+        );
+        tx.send(Motion {
+            orbit_x: 0.1,
+            generation: 1,
+            ..Motion::default()
+        })
+        .unwrap();
+        assert!(
+            bridge
+                .camera(&frame, &Settings::default(), &control, false)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            bridge
+                .camera(&frame, &Settings::default(), &control, true)
+                .unwrap()
+                .is_none()
+        );
+        bridge.seen = Some(Instant::now() - LEASE);
+        assert!(!bridge.active());
+    }
+    #[test]
+    fn installer_embeds_a_complete_addin() {
+        let dir = tempfile::tempdir().unwrap();
+        install(Some(dir.path().into())).unwrap();
+        for (name, _) in ADDIN {
+            assert!(dir.path().join(name).is_file());
+        }
+        let mut c = camera();
+        c.up = [0., 0., 1.];
+        assert!(c.validate().is_err());
+    }
+}

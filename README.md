@@ -5,7 +5,7 @@
 
 TrackPad CAD is licensed under [Creative Commons Attribution–NonCommercial–ShareAlike 4.0 International (CC BY-NC-SA 4.0)](LICENSE). Third-party components retain their respective licenses; see [THIRD_PARTY.md](THIRD_PARTY.md).
 
-A Rust rewrite of TrackPad CAD, focused on native trackpad navigation in Onshape. One compiled application owns contact capture, gesture recognition, settings, diagnostics, and the local six-axis navigation service. There is no PowerShell, runtime C# compilation, extracted script payload, or .NET dependency.
+A Rust rewrite of TrackPad CAD, with native trackpad navigation in Onshape and Autodesk Fusion. One compiled application owns contact capture, gesture recognition, settings, diagnostics, and the local six-axis navigation service. Fusion uses a small Python add-in for its camera API. There is no PowerShell, runtime C# compilation, or .NET dependency.
 
 **The browser is not the input device.** Rust reads individual trackpad contacts through an OS adapter. The relative angle between two contacts produces roll around the screen normal. The small browser helper connects Onshape's existing 3Dconnexion navigation client to this app and reports which canvas is active. It does not infer motion from wheel events or synthesize mouse drags.
 
@@ -85,7 +85,15 @@ trackpad-cad --device /dev/input/eventN
 
 The app auto-detects a readable calibrated touchpad if no device is specified. Grant read access to that particular touchpad device using your distribution's device-access mechanism, then use **Retry trackpad capture**. The app never changes device permissions or global OS gesture settings. OS gestures assigned to three or four fingers remain OS gestures.
 
-These are implemented adapters, not a claim of end-to-end verification on hardware that was unavailable here. Safari is not packaged with a helper. This version targets Onshape; the old native-CAD virtual HID output path is not included. Three-finger taps are recognized in the engine, but frame-selection output is not connected in this rewrite.
+These are implemented adapters, not a claim of end-to-end verification on hardware that was unavailable here. Safari is not packaged with a helper. The old native-CAD virtual HID output path is not included. Three-finger taps are recognized in the engine, but frame-selection output is not connected in this rewrite.
+
+### Autodesk Fusion
+
+Fusion uses the same native gestures and settings through a bundled add-in. Run
+`trackpad-cad.exe install-fusion`, then enable **TrackpadCAD** in Fusion's
+**Utilities > Add-Ins > Scripts and Add-Ins**. Keep the desktop app running and
+enable navigation. See [Fusion setup and controls](fusion/README.md). The add-in
+uses Fusion's camera API; it does not need the Onshape browser extension or 3DxWare.
 
 Press and release Control twice quickly while hovering over a model surface to set the orbit point. This shortcut requires helper version 2.0.3 or later. Control shortcuts such as Copy do not count. The helper's blue orbit dot briefly shows the picked point, and appears during orbit and roll. Picking empty space keeps the previous point. The selection persists between gestures and resets when switching documents/model tabs or reconnecting the navigation client. Onshape's SDK accepts pivot visibility requests but does not draw a marker itself.
 

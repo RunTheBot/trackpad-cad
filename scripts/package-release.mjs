@@ -97,6 +97,7 @@ async function pack(tag, name, target, metadataFile, output, docs) {
   if (await exists(path.join(docs, 'LICENSE'))) await copy(path.join(docs, 'LICENSE'), path.join(stage, 'LICENSE'));
   await copy('Cargo.lock', path.join(stage, 'Cargo.lock'));
   await copy('extension', path.join(stage, 'extension'));
+  if (await exists('fusion')) await copy('fusion', path.join(stage, 'fusion'));
   await notices(metadata, path.join(stage, 'licenses'));
   const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   await fs.writeFile(path.join(stage, 'VERSION.txt'), `TrackPad CAD ${version}\nCommit: ${sha}\nPlatform: ${name}\n`);

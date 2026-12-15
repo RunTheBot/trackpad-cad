@@ -9,7 +9,10 @@ use trackpad_cad::{
 };
 
 #[derive(Parser)]
-#[command(version, about = "Native six-axis trackpad navigation for Onshape")]
+#[command(
+    version,
+    about = "Native six-axis trackpad navigation for Onshape and Fusion"
+)]
 struct Args {
     #[command(subcommand)]
     command: Option<Command>,
@@ -28,6 +31,12 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Install the bundled Fusion add-in for the current user.
+    InstallFusion {
+        /// Override the TrackpadCAD add-in folder.
+        #[arg(long)]
+        directory: Option<PathBuf>,
+    },
     /// Replay JSONL contact samples without opening input devices or sending camera motion.
     Replay { file: PathBuf },
     /// Render a Rune UI preview using temporary preferences, without capture or a server.
@@ -53,6 +62,14 @@ fn main() -> Result<()> {
         )
         .init();
     let args = Args::parse();
+    if let Some(Command::InstallFusion { directory }) = &args.command {
+        let path = trackpad_cad::fusion::install(directory.clone())?;
+        println!("Installed Fusion add-in: {}", path.display());
+        println!(
+            "In Fusion, open Utilities > Scripts and Add-Ins > Add-Ins, run TrackpadCAD, and enable Run on Startup."
+        );
+        return Ok(());
+    }
     #[cfg(any(debug_assertions, feature = "ui-tooling"))]
     if let Some(Command::UiPreview {
         output,

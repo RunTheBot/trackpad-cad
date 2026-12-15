@@ -38,6 +38,7 @@ pub struct App {
     pub capture: Mutex<Capture>,
     pub control: Arc<Control>,
     pub motions: broadcast::Sender<Motion>,
+    pub fusion: Mutex<crate::fusion::Bridge>,
     pages: Mutex<HashMap<String, Page>>,
     settings_changed: watch::Sender<u64>,
     pub last_motion: Mutex<Motion>,
@@ -62,6 +63,7 @@ impl App {
     pub fn new(store: Store, no_capture: bool) -> Arc<Self> {
         let settings = store.settings.clone();
         let (motions, _) = broadcast::channel(64);
+        let fusion = Mutex::new(crate::fusion::Bridge::new(&motions));
         let capture = Capture::start(settings.linux_device.clone(), motions.clone(), no_capture);
         let control = capture.control.clone();
         control
@@ -87,6 +89,7 @@ impl App {
             capture: Mutex::new(capture),
             control,
             motions,
+            fusion,
             pages: Mutex::new(HashMap::new()),
             settings_changed,
             last_motion: Mutex::new(Motion::default()),
@@ -97,20 +100,33 @@ impl App {
         })
     }
     fn refresh(&self) {
+        let fusion = self.fusion.lock().unwrap();
         let settings = self.settings.read().unwrap();
         let pages = self.pages.lock().unwrap();
         let active = pages
             .values()
             .find(|p| p.active && p.sdk && settings.allows_url(&p.url));
-        self.control
-            .shift
-            .store(active.is_some_and(|p| p.shift), Ordering::Release);
+        self.control.fusion_scroll.store(
+            fusion.active() && self.enabled.load(Ordering::Acquire),
+            Ordering::Release,
+        );
+        self.control.shift.store(
+            if fusion.active() {
+                fusion.shift
+            } else {
+                active.is_some_and(|p| p.shift)
+            },
+            Ordering::Release,
+        );
         self.control.active.store(
-            self.enabled.load(Ordering::Acquire) && active.is_some(),
+            self.enabled.load(Ordering::Acquire) && (fusion.active() || active.is_some()),
             Ordering::Release,
         );
     }
     pub fn allowed(&self, tab: &str) -> bool {
+        if self.fusion.lock().unwrap().active() {
+            return false;
+        }
         let settings = self.settings.read().unwrap();
         self.enabled.load(Ordering::Acquire)
             && self
@@ -255,6 +271,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/settings", put(settings))
         .route("/api/enabled", put(enabled))
         .route("/api/capture/retry", post(retry))
+        .route("/api/fusion/frame", post(fusion_frame))
         // Compatibility discovery values. The helper redirects the resulting driver socket.
         .route(
             "/3dconnexion/nlproxy",
@@ -271,11 +288,16 @@ async fn session(State(app): State<Arc<App>>) -> Json<Value> {
     Json(json!({"token":app.token}))
 }
 async fn status(State(app): State<Arc<App>>) -> Json<Value> {
-    let capture = app.capture.lock().unwrap();
-    let capture = capture.status.lock().unwrap().clone();
-    let store = app.store.lock().unwrap();
+    let capture = app.capture.lock().unwrap().status.lock().unwrap().clone();
+    let settings = app.settings.read().unwrap().clone();
+    let (settings_path, imported) = {
+        let store = app.store.lock().unwrap();
+        (store.path.clone(), store.imported)
+    };
+    let tabs = app.connected_tabs();
+    let fusion_connected = app.fusion.lock().unwrap().connected();
     Json(
-        json!({"platform":std::env::consts::OS,"enabled":app.enabled.load(Ordering::Acquire),"routing":app.control.active.load(Ordering::Acquire),"settings":*app.settings.read().unwrap(),"settingsPath":store.path,"importedLegacy":store.imported,"capture":capture,"connectedTabs":app.pages.lock().unwrap().len(),"lastMotion":*app.last_motion.lock().unwrap()}),
+        json!({"platform":std::env::consts::OS,"enabled":app.enabled.load(Ordering::Acquire),"routing":app.control.active.load(Ordering::Acquire),"settings":settings,"settingsPath":settings_path,"importedLegacy":imported,"capture":capture,"connectedTabs":tabs,"fusionConnected":fusion_connected,"lastMotion":*app.last_motion.lock().unwrap()}),
     )
 }
 async fn settings(State(app): State<Arc<App>>, Json(settings): Json<Settings>) -> Response {
@@ -303,6 +325,43 @@ async fn retry(State(app): State<Arc<App>>) -> Response {
     match result {
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => bad(e.into()),
+    }
+}
+async fn fusion_frame(
+    State(app): State<Arc<App>>,
+    Json(frame): Json<crate::fusion::Frame>,
+) -> Response {
+    if let Err(error) = frame.validate() {
+        return bad(error);
+    }
+    app.fusion.lock().unwrap().update(&frame);
+    if frame.active && frame.toggle {
+        app.enabled.fetch_xor(true, Ordering::AcqRel);
+        app.changed();
+    }
+    if frame.active
+        && app.enabled.load(Ordering::Acquire)
+        && (frame.pick.is_some() || frame.resume_auto)
+    {
+        app.settings.write().unwrap().auto_rotation_center = frame.resume_auto;
+        app.changed();
+    }
+    app.refresh();
+    let settings = app.settings.read().unwrap().clone();
+    let allowed = frame.active && app.enabled.load(Ordering::Acquire);
+    let camera = app
+        .fusion
+        .lock()
+        .unwrap()
+        .camera(&frame, &settings, &app.control, allowed);
+    match camera {
+        Ok(camera) => Json(
+            json!({"camera":camera,"enabled":app.enabled.load(Ordering::Acquire),
+            "contactsDown":app.control.contacts_down.load(Ordering::Acquire),
+            "toggleKey":settings.toggle_key,"autoRotationCenter":settings.auto_rotation_center}),
+        )
+        .into_response(),
+        Err(error) => bad(error),
     }
 }
 fn bad(error: anyhow::Error) -> Response {
@@ -514,13 +573,24 @@ pub async fn serve(app: Arc<App>) -> Result<()> {
     let listener=tokio::net::TcpListener::bind("127.0.0.1:17831").await.context("Port 17831 is in use. Exit the old TrackPad CAD tray application before starting this version.")?;
     let shutdown_app = app.clone();
     let mut shutdown = app.shutdown_signal.subscribe();
-    axum::serve(listener, router(app))
+    // A suspended/closed Fusion process must not keep capture active. Recompute
+    // its short focus lease even when no browser helper is connected.
+    let lease_app = app.clone();
+    let lease_watchdog = tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_millis(50));
+        loop {
+            tick.tick().await;
+            lease_app.refresh();
+        }
+    });
+    let result = axum::serve(listener, router(app))
         .with_graceful_shutdown(async move {
             if !*shutdown.borrow() {
                 tokio::select! {_=tokio::signal::ctrl_c()=>{},_=shutdown.changed()=>{}}
             }
             shutdown_app.shutdown();
         })
-        .await?;
-    Ok(())
+        .await;
+    lease_watchdog.abort();
+    result.map_err(Into::into)
 }

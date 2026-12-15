@@ -26,6 +26,8 @@ pub struct Status {
 pub struct Control {
     pub stop: AtomicBool,
     pub active: AtomicBool,
+    /// Suppress OS-generated wheel input while Fusion consumes native contacts.
+    pub fusion_scroll: AtomicBool,
     pub shift: AtomicBool,
     pub smoothing_ms: AtomicU32,
     pub roll_smoothing_ms: AtomicU32,

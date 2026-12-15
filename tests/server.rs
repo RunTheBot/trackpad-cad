@@ -24,6 +24,82 @@ async fn json_body(response: axum::response::Response) -> Value {
     serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap()).unwrap()
 }
 #[tokio::test]
+async fn fusion_frames_require_auth_and_never_replay_released_motion() {
+    use std::sync::atomic::Ordering;
+    use trackpad_cad::gesture::Motion;
+    let (_dir, app) = fixture();
+    let routes = router(app.clone());
+    let session = routes
+        .clone()
+        .oneshot(request("/api/session").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let token = json_body(session).await["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let frame = json!({"session":"abcdef0123456789abcdef0123456789","context":"part1","active":true,"shift":false,"toggle":false,"resumeAuto":false,"pick":null,
+        "camera":{"eye":[0,0,10],"target":[0,0,0],"up":[0,1,0],"width":20,"height":12,"perspective":false}});
+    let post = |value: &Value, authenticated: bool| {
+        let builder = request("/api/fusion/frame")
+            .method("POST")
+            .header("content-type", "application/json");
+        let builder = if authenticated {
+            builder
+                .header("origin", "http://127.0.0.1:17831")
+                .header("x-trackpad-token", &token)
+        } else {
+            builder
+        };
+        builder.body(Body::from(value.to_string())).unwrap()
+    };
+    assert_eq!(
+        routes
+            .clone()
+            .oneshot(post(&frame, false))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    app.set_enabled(true);
+    let first = routes.clone().oneshot(post(&frame, true)).await.unwrap();
+    assert!(json_body(first).await["camera"].is_null());
+    assert!(app.control.active.load(Ordering::Acquire));
+    app.control.contacts_down.store(true, Ordering::Release);
+    app.motions
+        .send(Motion {
+            orbit_y: 0.1,
+            ..Motion::default()
+        })
+        .unwrap();
+    let moved = routes.clone().oneshot(post(&frame, true)).await.unwrap();
+    assert_ne!(
+        json_body(moved).await["camera"]["eye"],
+        frame["camera"]["eye"]
+    );
+    app.motions
+        .send(Motion {
+            orbit_y: 0.1,
+            ..Motion::default()
+        })
+        .unwrap();
+    app.control.contacts_down.store(false, Ordering::Release);
+    let released = routes.clone().oneshot(post(&frame, true)).await.unwrap();
+    assert!(json_body(released).await["camera"].is_null());
+    let mut inactive = frame.clone();
+    inactive["active"] = json!(false);
+    routes.clone().oneshot(post(&inactive, true)).await.unwrap();
+    assert!(!app.control.active.load(Ordering::Acquire));
+    let mut invalid = frame;
+    invalid["camera"]["up"] = json!([0, 0, 1]);
+    assert_eq!(
+        routes.oneshot(post(&invalid, true)).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert!(!app.control.active.load(Ordering::Acquire));
+}
+#[tokio::test]
 async fn dashboard_and_discovery_have_expected_boundaries() {
     let (_dir, app) = fixture();
     let routes = router(app);

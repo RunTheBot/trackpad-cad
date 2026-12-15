@@ -21,6 +21,7 @@ struct Status {
     enabled: bool,
     routing: bool,
     tabs: usize,
+    fusion_connected: bool,
     device: String,
     samples: u64,
     capture_ready: bool,
@@ -34,6 +35,7 @@ impl Status {
             enabled: app.enabled.load(Ordering::Acquire),
             routing: app.control.active.load(Ordering::Acquire) && capture.running,
             tabs: app.connected_tabs(),
+            fusion_connected: app.fusion.lock().unwrap().connected(),
             device: capture.device,
             samples: capture.samples,
             capture_ready: capture.running,
@@ -698,6 +700,30 @@ fn roll_filter_slider(s: &Desktop, k: &Kit, threshold: bool) -> El {
         .child(slider)
         .help(hint)
 }
+fn fusion_setup(k: &Kit) -> El {
+    section("fusion-setup", k)
+        .child(heading("Connect Fusion", k))
+        .child(
+            Button::new("Install Fusion add-in")
+                .on_press(|s: &mut Desktop| match crate::fusion::install(None) {
+                    Ok(_) => {
+                        s.message =
+                            "Installed. Run TrackpadCAD in Fusion's Scripts and Add-Ins.".into();
+                        s.error = false;
+                    }
+                    Err(error) => {
+                        s.message = error.to_string();
+                        s.error = true;
+                    }
+                })
+                .build(k)
+                .key("install-fusion"),
+        )
+        .child(muted(
+            "Run TrackpadCAD in Fusion's Scripts and Add-Ins. Leave Run on Startup checked.",
+            k,
+        ))
+}
 fn connection_page(s: &Desktop, k: &Kit) -> El {
     let status = &s.status;
     let mut connection = section("connection", k)
@@ -739,6 +765,18 @@ fn connection_page(s: &Desktop, k: &Kit) -> El {
             k,
         ))
         .child(setting_row(
+            "Fusion",
+            muted(
+                if status.fusion_connected {
+                    "Add-in connected"
+                } else {
+                    "Add-in not connected"
+                },
+                k,
+            ),
+            k,
+        ))
+        .child(setting_row(
             "Contact samples",
             muted(status.samples.to_string(), k),
             k,
@@ -758,26 +796,31 @@ fn connection_page(s: &Desktop, k: &Kit) -> El {
     {
         connection = connection.child(label(error, k).color(k.c.danger.fg));
     }
-    col().w_full().gap(16.).child(connection).child(
-        section("setup", k)
-            .child(heading("Connect Onshape", k))
-            .child(label(
-                "1. Install the TrackPad CAD extension in Chrome or Edge.",
-                k,
-            ))
-            .child(label(
-                "2. Open your Onshape document and allow local-network access if asked.",
-                k,
-            ))
-            .child(label(
-                "3. Enable navigation and move your pointer over the canvas.",
-                k,
-            ))
-            .child(muted(
-                "Keep the app running in the system tray while you work.",
-                k,
-            )),
-    )
+    col()
+        .w_full()
+        .gap(16.)
+        .child(connection)
+        .child(fusion_setup(k))
+        .child(
+            section("setup", k)
+                .child(heading("Connect Onshape", k))
+                .child(label(
+                    "1. Install the TrackPad CAD extension in Chrome or Edge.",
+                    k,
+                ))
+                .child(label(
+                    "2. Open your Onshape document and allow local-network access if asked.",
+                    k,
+                ))
+                .child(label(
+                    "3. Enable navigation and move your pointer over the canvas.",
+                    k,
+                ))
+                .child(muted(
+                    "Keep the app running in the system tray while you work.",
+                    k,
+                )),
+        )
 }
 fn advanced_page(s: &Desktop, k: &Kit) -> El {
     let mut preferences=section("advanced-settings",k).child(heading("Navigation",k))
@@ -931,8 +974,8 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
         ("Paused", k.c.text_muted)
     } else if !s.status.capture_ready {
         ("No trackpad", k.c.warning.fg)
-    } else if s.status.tabs == 0 {
-        ("No Onshape tab", k.c.warning.fg)
+    } else if s.status.tabs == 0 && !s.status.fusion_connected {
+        ("No CAD connected", k.c.warning.fg)
     } else if s.status.routing {
         ("Navigating", k.c.success.fg)
     } else {

@@ -3,11 +3,61 @@ use super::Sink;
 use crate::gesture::Contact;
 use anyhow::{Result, bail, ensure};
 use std::{
+    cell::RefCell,
     collections::{BTreeSet, HashMap},
     mem::{size_of, zeroed},
     ptr::{null, null_mut},
+    sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
+
+thread_local! {
+    static SCROLL_CONTROL: RefCell<Option<Arc<super::Control>>> = const { RefCell::new(None) };
+}
+unsafe extern "system" fn mouse_hook(code: i32, message: WPARAM, data: LPARAM) -> LRESULT {
+    if code >= 0 && matches!(message as u32, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
+        let suppress = SCROLL_CONTROL.with(|slot| {
+            slot.borrow().as_ref().is_some_and(|control| {
+                control.fusion_scroll.load(Ordering::Acquire)
+                    && control.active.load(Ordering::Acquire)
+                    && control.contacts_down.load(Ordering::Acquire)
+            })
+        });
+        if suppress {
+            return 1;
+        }
+    }
+    // SAFETY: forward the unchanged hook message to the next observer.
+    unsafe { CallNextHookEx(null_mut(), code, message, data) }
+}
+struct ScrollHook(HHOOK);
+impl ScrollHook {
+    unsafe fn install(control: Arc<super::Control>) -> Self {
+        SCROLL_CONTROL.with(|slot| *slot.borrow_mut() = Some(control));
+        // SAFETY: the callback runs on this capture thread, which pumps messages.
+        let hook = unsafe {
+            SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook), GetModuleHandleW(null()), 0)
+        };
+        if hook.is_null() {
+            tracing::warn!(
+                "Fusion wheel suppression unavailable: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+        Self(hook)
+    }
+}
+impl Drop for ScrollHook {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: this guard owns the hook and is dropped on its installing thread.
+            unsafe {
+                UnhookWindowsHookEx(self.0);
+            }
+        }
+        SCROLL_CONTROL.with(|slot| *slot.borrow_mut() = None);
+    }
+}
 use windows_sys::Win32::{
     Devices::HumanInterfaceDevice::*,
     Foundation::*,
@@ -322,6 +372,8 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, wp: WPARAM, lp: LP
 }
 pub fn run(sink: &mut Sink) -> Result<()> {
     let _timer_resolution = TimerResolution::new();
+    // SAFETY: this guard remains on the message-pumping capture thread.
+    let _scroll_hook = unsafe { ScrollHook::install(sink.control.clone()) };
     // SAFETY: the message window and all HID buffers are owned by this thread. Context outlives
     // every dispatch; GWLP_USERDATA is cleared before its stack storage is released.
     unsafe {

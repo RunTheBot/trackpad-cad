@@ -1,0 +1,11 @@
+{
+  "autodeskProduct": "Fusion360",
+  "type": "addin",
+  "id": "6db8ea8a-17db-4f83-aee6-9dd4d3ba4214",
+  "author": "TrackPad CAD",
+  "description": { "": "Native trackpad orbit, pan, zoom and roll through the TrackPad CAD desktop app." },
+  "version": "1.0.0",
+  "runOnStartup": true,
+  "supportedOS": "windows|mac",
+  "editEnabled": false
+}
