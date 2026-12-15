@@ -13,6 +13,7 @@ clap = { version = "4", features = ["derive"] }
 dirs = "6"
 rune = { git = "https://github.com/anomalyco/rune", rev = "720a619c8cc7696a5abbd9585b6724b2f1e2f3d6", default-features = false, features = ["accessibility", "embedded-fonts", "metal-backend", "png", "wayland-csd-frame", "wayland-csd-title", "x11"] }
 rune-kit = { package = "rune-kit-core", git = "https://github.com/anomalyco/rune", rev = "720a619c8cc7696a5abbd9585b6724b2f1e2f3d6", default-features = false }
+rune-fx = { git = "https://github.com/anomalyco/rune", rev = "720a619c8cc7696a5abbd9585b6724b2f1e2f3d6" }
 futures-util = "0.3"
 glam = "0.30"
 rand = "0.9"

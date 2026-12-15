@@ -54,6 +54,7 @@ enum Gesture {
 
 #[cfg(windows)]
 mod glass;
+mod liquid;
 
 struct Desktop {
     #[cfg(windows)]
@@ -222,11 +223,30 @@ fn glass_edge(surface: El, strength: f32) -> El {
     )
 }
 
-fn panel(k: &Kit) -> El {
-    glass_edge(
-        col().radius(PANEL_RADIUS).fill(k.c.bg_base.alpha(0.82)),
-        0.14,
+fn panel(k: &Kit, mark: u32) -> El {
+    liquid::lens(
+        glass_edge(
+            col().radius(PANEL_RADIUS).fill(k.c.bg_base.alpha(0.30)),
+            0.10,
+        ),
+        mark,
     )
+}
+
+fn navigation_row(button: Button, active: bool, k: &Kit) -> El {
+    let item = button
+        .build(k)
+        .w_full()
+        .h(36.)
+        .px(12.)
+        .gap(10.)
+        .radius(18. / CORNER_REACH)
+        .continuous_corners();
+    if active {
+        liquid::lens(item, liquid::SELECTION)
+    } else {
+        item
+    }
 }
 
 fn sidebar_item(name: &'static str, symbol: &'static rune::Icon, active: bool, k: &Kit) -> Button {
@@ -283,7 +303,11 @@ mod symbols {
 }
 
 fn section(key: &'static str, k: &Kit) -> El {
-    panel(k).key(key).w_full().px(20.).py(20.).gap(16.)
+    let mark = match key {
+        "connection" | "advanced-settings" => liquid::INSPECTOR,
+        _ => liquid::DETAILS,
+    };
+    panel(k, mark).key(key).w_full().px(20.).py(20.).gap(16.)
 }
 fn theme() -> Kit {
     let mut k = Kit::neutral(true);
@@ -619,7 +643,7 @@ fn gesture_page(s: &Desktop, k: &Kit) -> El {
         .max_w(560.)
         .gap(16.)
         .child(gesture_art(gesture));
-    let inspector = panel(k)
+    let inspector = panel(k, liquid::INSPECTOR)
         .w(232.)
         .px(16.)
         .py(20.)
@@ -938,7 +962,7 @@ fn window_controls(k: &Kit) -> El {
                 .continuous_corners()
                 .key("window-close"),
         );
-    glass_edge(controls, 0.2)
+    liquid::lens(glass_edge(controls, 0.12), liquid::CAPTION)
 }
 
 fn frame(s: &Desktop, k: &Kit, cx: &Cx<Desktop>) -> El {
@@ -950,6 +974,11 @@ fn frame(s: &Desktop, k: &Kit, cx: &Cx<Desktop>) -> El {
         .py(FRAME_INSET);
     #[cfg(not(windows))]
     let _ = s;
+    if cfg!(target_os = "macos") && !cx.system_reduced_transparency() {
+        return base
+            .system_material(rune::SystemMaterial::Glass)
+            .gradient(k.c.page.alpha(0.32), k.c.page.alpha(0.54));
+    }
     if !cfg!(windows) {
         return base.fill(k.c.page);
     }
@@ -961,7 +990,7 @@ fn frame(s: &Desktop, k: &Kit, cx: &Cx<Desktop>) -> El {
     if cx.system_reduced_transparency() || !active {
         return frame.fill(k.c.page);
     }
-    frame.gradient(k.c.page.alpha(0.56), k.c.page.alpha(0.72))
+    frame.gradient(k.c.page.alpha(0.46), k.c.page.alpha(0.68))
 }
 
 fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
@@ -1006,23 +1035,19 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
             Gesture::Roll => "tab-Roll",
         };
         navigation = navigation.child(
-            sidebar_item(name, symbol, active, &k)
-                .on_press(move |s: &mut Desktop| {
+            navigation_row(
+                sidebar_item(name, symbol, active, &k).on_press(move |s: &mut Desktop| {
                     s.page = if gesture == Gesture::Roll {
                         Page::Roll
                     } else {
                         Page::Motion
                     };
                     s.motion_gesture = gesture;
-                })
-                .build(&k)
-                .w_full()
-                .h(36.)
-                .px(12.)
-                .gap(10.)
-                .radius(18. / CORNER_REACH)
-                .continuous_corners()
-                .key(key),
+                }),
+                active,
+                &k,
+            )
+            .key(key),
         );
     }
     navigation = navigation
@@ -1044,16 +1069,13 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
         ),
     ] {
         navigation = navigation.child(
-            sidebar_item(name, symbol, s.page == page, &k)
-                .on_press(move |s: &mut Desktop| s.page = page)
-                .build(&k)
-                .w_full()
-                .h(36.)
-                .px(12.)
-                .gap(10.)
-                .radius(18. / CORNER_REACH)
-                .continuous_corners()
-                .key(key),
+            navigation_row(
+                sidebar_item(name, symbol, s.page == page, &k)
+                    .on_press(move |s: &mut Desktop| s.page = page),
+                s.page == page,
+                &k,
+            )
+            .key(key),
         );
     }
     let (title, instruction) = match s.page {
@@ -1093,14 +1115,14 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
     let header = header.child(window_controls(&k));
     frame(s, &k, cx)
         .child(
-            glass_edge(col(), 0.18)
+            liquid::lens(glass_edge(col(), 0.10), liquid::RAIL)
                 .w(164.)
                 .h_full()
                 .px(RAIL_INSET)
                 .py(RAIL_INSET)
                 .gap(24.)
                 .radius(RAIL_RADIUS)
-                .fill(k.c.bg_deep.alpha(0.72))
+                .fill(k.c.bg_deep.alpha(0.24))
                 .gradient(rune::Color::WHITE.alpha(0.045), rune::Color::TRANSPARENT)
                 .child(
                     row()
@@ -1247,16 +1269,15 @@ fn window_options() -> rune::WindowOptions {
         .max_size(WINDOW_SIZE)
         .resizable(false)
         .borderless(cfg!(windows))
-        .transparent(cfg!(windows))
+        .transparent(cfg!(any(windows, target_os = "macos")))
         .windows(|options| options.composition_topmost(true))
 }
 fn settings_window(state: &Desktop) -> rune::App<Desktop> {
     let desktop = rune::App::new(spec(WINDOW_SIZE))
         .window_options(window_options())
         .color_scheme(ColorScheme::Dark)
-        // Transparent Windows surfaces use DirectComposition. Other platforms
-        // can keep the opaque window on the CPU renderer.
-        .cpu_first(CpuFirst::Only)
+        .compositor(liquid::LiquidGlass::default())
+        .cpu_first(CpuFirst::Auto)
         .args(Vec::<String>::new());
     #[cfg(windows)]
     let desktop = desktop.on_window_geometry(glass::update).on_window({
@@ -1311,7 +1332,8 @@ pub fn preview(app: Arc<App>, args: Vec<String>, size: (f32, f32)) -> anyhow::Re
     }
     rune::App::new(spec(size))
         .color_scheme(ColorScheme::Dark)
-        .cpu_first(CpuFirst::Only)
+        .compositor(liquid::LiquidGlass::default())
+        .cpu_first(CpuFirst::Auto)
         .args(args)
         .init(move || Desktop::new(app))
         .try_run()
@@ -1339,7 +1361,7 @@ mod tests {
         assert_eq!(options.min_size, Some(WINDOW_SIZE));
         assert_eq!(options.max_size, Some(WINDOW_SIZE));
         assert_eq!(options.borderless, cfg!(windows));
-        assert_eq!(options.transparent, cfg!(windows));
+        assert_eq!(options.transparent, cfg!(any(windows, target_os = "macos")));
     }
     #[cfg(windows)]
     #[test]
