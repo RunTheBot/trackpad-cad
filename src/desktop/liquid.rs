@@ -9,6 +9,14 @@ use rune::{
 };
 use rune_fx::{Fx, FxFrame, FxLayer, FxOptions, FxRenderer, FxSlot, LensParams, Shape, rgb};
 
+// Mismatched bytecode makes FXC optimize the full UI shader on the window
+// thread at every launch. Catch stale Rune revisions before packaging.
+#[cfg(windows)]
+const _: () = assert!(
+    rune_render::dxbc::WGSL_MATCHES && rune_render::dxbc::ABI_MATCHES,
+    "Pin Rune to a revision with matching precompiled Windows DX12 shaders"
+);
+
 pub(super) const RAIL: u32 = 1;
 pub(super) const CAPTION: u32 = 2;
 pub(super) const INSPECTOR: u32 = 3;
