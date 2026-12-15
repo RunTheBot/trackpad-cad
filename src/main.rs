@@ -46,7 +46,7 @@ enum Command {
         output: Option<PathBuf>,
         #[arg(long)]
         tree: Option<PathBuf>,
-        #[arg(long, default_value="motion", value_parser=["motion","pan","zoom","roll","connection","advanced"])]
+        #[arg(long, default_value="motion", value_parser=["motion","pan","zoom","roll","connection","fusion","advanced"])]
         page: String,
         #[arg(long, default_value_t=940, value_parser=clap::value_parser!(u32).range(620..=3000))]
         width: u32,
@@ -66,7 +66,7 @@ fn main() -> Result<()> {
         let path = trackpad_cad::fusion::install(directory.clone())?;
         println!("Installed Fusion add-in: {}", path.display());
         println!(
-            "In Fusion, open Utilities > Scripts and Add-Ins > Add-Ins, run TrackpadCAD, and enable Run on Startup."
+            "In Fusion, open Utilities > Add-Ins > Scripts and Add-Ins, run TrackpadCAD, and enable Run on Startup."
         );
         return Ok(());
     }

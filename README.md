@@ -11,14 +11,14 @@ A Rust rewrite of TrackPad CAD, with native trackpad navigation in Onshape and A
 
 ## Run
 
-Download the package for your computer from [latest downloads](https://github.com/RunTheBot/trackpad-cad/releases/latest) and install the [Chrome Web Store extension](https://chromewebstore.google.com/detail/djnepmpajpmapmcnahibaiigcgdlbida):
+Download the package for your computer from [latest downloads](https://github.com/RunTheBot/trackpad-cad/releases/latest). For Onshape, install the [Chrome Web Store extension](https://chromewebstore.google.com/detail/djnepmpajpmapmcnahibaiigcgdlbida). For [Autodesk Fusion](#autodesk-fusion), install the bundled add-in from the desktop app.
 
 | Platform | Package | Launch after extracting | Testing status |
 | --- | --- | --- | --- |
 | Windows x64 installer | `windows-x64-setup.exe` | Run setup | Automated tests passed |
 | Windows x64 portable | `windows-x64.zip` | `trackpad-cad.exe` | Automated tests passed |
-| Linux x64 | `linux-x64.tar.gz` | `./trackpad-cad` | **UX is Awful, Manual device selection required 2.1.0 Untested** |
-| macOS Apple Silicon | `macos-arm64.zip` | `TrackPad CAD.app` | **2.0.0 Tested 2.1.0 Untested** |
+| Linux x64 | `linux-x64.tar.gz` | `./trackpad-cad` | Experimental. Select the touchpad manually. |
+| macOS Apple Silicon | `macos-arm64.zip` | `TrackPad CAD.app` | Experimental. Physical-device testing pending. |
 
 Each archive includes the browser helper in `extension`. macOS packages are ad-hoc signed and are not Apple-notarized. Linux packages are built on Ubuntu 22.04; a desktop with the required Wayland/X11 runtime libraries and read access to the touchpad is needed. Native capture on Linux and macOS remains experimental pending physical-device testing.
 
@@ -34,7 +34,7 @@ With a current stable Rust toolchain:
 cargo run --release
 ```
 
-The app opens a native desktop window built with [Rune](https://github.com/anomalyco/rune). Motion, Roll, Connection, and Advanced pages contain speed controls, adjustable roll recognition, independent smoothing, live connection status, and preferences. For subsequent launches, run `target/release/trackpad-cad` (`trackpad-cad.exe` on Windows). No browser window, Node.js, or separate web build is needed for the interface. The loopback service on port 17831 connects to Onshape in the background.
+The app opens a native desktop window built with [Rune](https://github.com/anomalyco/rune). Use the gesture pages to adjust motion, **Connection** to check live status, **Fusion** to manage the add-in, and **Settings** to edit preferences. For subsequent launches, run `target/release/trackpad-cad` (`trackpad-cad.exe` on Windows). No browser window, Node.js, or separate web build is needed for the interface. The loopback service on port 17831 connects to Onshape and Fusion in the background.
 
 1. Exit the old TrackPad CAD tray app; it uses the same local port.
 2. Install the [TrackPad CAD extension from the Chrome Web Store](https://chromewebstore.google.com/detail/djnepmpajpmapmcnahibaiigcgdlbida). For local development, open your Chromium browser's extensions page, enable developer mode, and load this repository's **extension** directory using **Load unpacked**. Remove/disable the old TrackPad CAD detector extension and avoid enabling duplicate copies of the helper.
@@ -89,11 +89,11 @@ These are implemented adapters, not a claim of end-to-end verification on hardwa
 
 ### Autodesk Fusion
 
-Fusion uses the same native gestures and settings through a bundled add-in. Run
-`trackpad-cad.exe install-fusion`, then enable **TrackpadCAD** in Fusion's
-**Utilities > Add-Ins > Scripts and Add-Ins**. Keep the desktop app running and
-enable navigation. See [Fusion setup and controls](fusion/README.md). The add-in
-uses Fusion's camera API; it does not need the Onshape browser extension or 3DxWare.
+In TrackPad CAD, open **Fusion** and select **Install add-in**. In Fusion, open
+**Utilities > Add-Ins > Scripts and Add-Ins**, find **TrackpadCAD**, and turn on
+**Run** and **Run on Startup**. Once TrackPad CAD shows **Connected**, enable
+navigation and move the pointer over a model. Keep the desktop app running.
+See [Fusion setup and controls](fusion/README.md) for updates and command-line installation.
 
 Press and release Control twice quickly while hovering over a model surface to set the orbit point. This shortcut requires helper version 2.0.3 or later. Control shortcuts such as Copy do not count. The helper's blue orbit dot briefly shows the picked point, and appears during orbit and roll. Picking empty space keeps the previous point. The selection persists between gestures and resets when switching documents/model tabs or reconnecting the navigation client. Onshape's SDK accepts pivot visibility requests but does not draw a marker itself.
 
@@ -117,18 +117,21 @@ node --test tests/helper.test.cjs
 cargo run -- replay examples/roll.jsonl
 cargo run -- ui-preview target/ui-motion.png --tree target/ui-motion.json
 cargo run -- ui-preview target/ui-roll.png --page roll
+cargo run -- ui-preview target/fusion-setup.png --page fusion
 cargo run -- ui-preview target/ui-advanced.png --page advanced --width 620 --height 620
 ```
 
 Replay prints semantic motion frames without accessing input hardware or connecting to CAD. `--no-capture --config-dir PATH` opens an isolated desktop window with capture disabled. Add `--headless` to run only the bridge service for integration testing. The contact format is JSONL with `ms`, `contacts: [{id,x,y}]` in millimetres, and optional `shift`.
 
-`ui-preview` renders the actual Rune interface to PNG with temporary preferences and no capture or bridge service. `--tree` writes its element tree; `--page` selects `motion`, `roll`, `connection`, or `advanced`. It is included in debug builds; use `--features ui-tooling` to include it in an optimized build. UI tests drive the same Rune controls to verify live previews, saving, navigation toggles, and reset behavior. Rune and its required renderer, text, and windowing forks are pinned to the same revision in `Cargo.toml` and `Cargo.lock`.
+`ui-preview` renders the Rune interface with temporary preferences and no capture or bridge service. Fusion installs in this preview use a temporary folder. `--tree` writes the element tree. `--page` selects `motion`, `pan`, `zoom`, `roll`, `connection`, `fusion`, or `advanced` for PNG output.
+
+Debug builds include `ui-preview`. Use `--features ui-tooling` to include it in an optimized build. UI tests drive the same Rune controls to verify live previews, saving, navigation toggles, Fusion setup, and reset behavior. Rune and its required renderer, text, and windowing forks are pinned to the same revision in `Cargo.toml` and `Cargo.lock`.
 
 The **Build release packages** workflow builds and smoke-checks an existing release tag on Windows x64, Linux x64, and macOS Apple Silicon. Intel Mac packages are no longer built. It bundles each executable with the browser helper, app icon, and dependency notices, then publishes the release after all archives and checksums are uploaded. Pushing a version tag starts packaging; it can also be started manually for an existing tag. See [.github/RELEASING.md](.github/RELEASING.md).
 
 For helper-only releases, push a tag matching the manifest version, such as `extension-v2.0.5`. **Release browser extension** tests and publishes the GitHub ZIP without compiling Rust. Chrome Web Store submission can be enabled after configuring the publisher credentials. See [extension release setup](.github/RELEASING.md#extension-only-releases).
 
-Full cross-platform CI checks run automatically only when a version tag is pushed (`v2.1.0`, `v2.1.1`, etc.), or when requested manually. Ordinary commits and pull requests do not trigger the expensive platform checks. Release packaging compiles each platform's optimized executable for every version; it does not compile the test profile again. CI caches Cargo downloads and compiled targets per platform and dependency graph. Production builds omit the unused studio widgets and opt-in UI tooling, and use parallel code generation without cross-crate LTO to reduce link time. The settings window uses Rune's CPU renderer, avoiding GPU/shader startup work. Closing settings hides the window and retains its UI state for reopening.
+Full cross-platform CI checks run on version tags or manual requests. Release packaging compiles each platform's optimized executable once per version. CI caches Cargo downloads and compiled targets per platform and dependency graph. Production builds omit the unused studio widgets and opt-in UI tooling, and use parallel code generation without cross-crate LTO to reduce link time. The settings window uses Rune's compositor for glass effects. Closing settings hides the window and retains its UI state for reopening.
 
 Editable icons live in `assets/icon.svg` and `assets/tray.svg`. Their PNG, ICO and ICNS exports are checked in, so Rust builds need no asset toolchain. To regenerate them after editing: `npm ci` then `npm run icons`. Node is only needed for regeneration and release packaging, not to run the desktop app. On Linux, the archive includes a desktop entry and PNG: install the executable on your PATH, the entry under `~/.local/share/applications/`, and the PNG under `~/.local/share/icons/hicolor/256x256/apps/` for launcher integration.
 

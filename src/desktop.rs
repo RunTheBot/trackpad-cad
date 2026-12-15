@@ -13,6 +13,7 @@ enum Page {
     Motion,
     Roll,
     Connection,
+    Fusion,
     Advanced,
 }
 
@@ -52,6 +53,7 @@ enum Gesture {
     Roll,
 }
 
+mod fusion_setup;
 #[cfg(windows)]
 mod glass;
 mod liquid;
@@ -68,6 +70,7 @@ struct Desktop {
     linux_device: TextEdit,
     status: Status,
     page: Page,
+    fusion_setup: fusion_setup::Setup,
     motion_gesture: Gesture,
     message: String,
     error: bool,
@@ -90,6 +93,7 @@ impl Desktop {
             settings,
             app,
             page: Page::Motion,
+            fusion_setup: fusion_setup::Setup::default(),
             motion_gesture: Gesture::Orbit,
             message: String::new(),
             error: false,
@@ -290,6 +294,11 @@ mod symbols {
         PAN,
         "M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3"
     );
+    symbol!(
+        FUSION,
+        "M12 2 21 7v10l-9 5-9-5V7ZM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5"
+    );
+    symbol!(CHECK, "M5 12l5 5L20 6");
     symbol!(ZOOM, "M10 3a7 7 0 1 0 .01 0M15 15l6 6M7 10h6M10 7v6");
     symbol!(ROLL, "M4 11a8 8 0 1 1 2 6M4 5v6h6M12 10a2 2 0 1 0 .01 0");
     symbol!(
@@ -304,7 +313,7 @@ mod symbols {
 
 fn section(key: &'static str, k: &Kit) -> El {
     let mark = match key {
-        "connection" | "advanced-settings" => liquid::INSPECTOR,
+        "connection" | "advanced-settings" | "fusion-setup" => liquid::INSPECTOR,
         _ => liquid::DETAILS,
     };
     panel(k, mark).key(key).w_full().px(20.).py(20.).gap(16.)
@@ -724,30 +733,6 @@ fn roll_filter_slider(s: &Desktop, k: &Kit, threshold: bool) -> El {
         .child(slider)
         .help(hint)
 }
-fn fusion_setup(k: &Kit) -> El {
-    section("fusion-setup", k)
-        .child(heading("Connect Fusion", k))
-        .child(
-            Button::new("Install Fusion add-in")
-                .on_press(|s: &mut Desktop| match crate::fusion::install(None) {
-                    Ok(_) => {
-                        s.message =
-                            "Installed. Run TrackpadCAD in Fusion's Scripts and Add-Ins.".into();
-                        s.error = false;
-                    }
-                    Err(error) => {
-                        s.message = error.to_string();
-                        s.error = true;
-                    }
-                })
-                .build(k)
-                .key("install-fusion"),
-        )
-        .child(muted(
-            "Run TrackpadCAD in Fusion's Scripts and Add-Ins. Leave Run on Startup checked.",
-            k,
-        ))
-}
 fn connection_page(s: &Desktop, k: &Kit) -> El {
     let status = &s.status;
     let mut connection = section("connection", k)
@@ -790,14 +775,24 @@ fn connection_page(s: &Desktop, k: &Kit) -> El {
         ))
         .child(setting_row(
             "Fusion",
-            muted(
-                if status.fusion_connected {
-                    "Add-in connected"
-                } else {
-                    "Add-in not connected"
-                },
-                k,
-            ),
+            row()
+                .center_y()
+                .gap(12.)
+                .child(muted(
+                    if status.fusion_connected {
+                        "Connected"
+                    } else {
+                        "Not connected"
+                    },
+                    k,
+                ))
+                .child(
+                    Button::new("Set up Fusion")
+                        .variant(ButtonVariant::Neutral)
+                        .on_press(Desktop::open_fusion)
+                        .build(k)
+                        .key("setup-fusion"),
+                ),
             k,
         ))
         .child(setting_row(
@@ -820,31 +815,26 @@ fn connection_page(s: &Desktop, k: &Kit) -> El {
     {
         connection = connection.child(label(error, k).color(k.c.danger.fg));
     }
-    col()
-        .w_full()
-        .gap(16.)
-        .child(connection)
-        .child(fusion_setup(k))
-        .child(
-            section("setup", k)
-                .child(heading("Connect Onshape", k))
-                .child(label(
-                    "1. Install the TrackPad CAD extension in Chrome or Edge.",
-                    k,
-                ))
-                .child(label(
-                    "2. Open your Onshape document and allow local-network access if asked.",
-                    k,
-                ))
-                .child(label(
-                    "3. Enable navigation and move your pointer over the canvas.",
-                    k,
-                ))
-                .child(muted(
-                    "Keep the app running in the system tray while you work.",
-                    k,
-                )),
-        )
+    col().w_full().gap(16.).child(connection).child(
+        section("setup", k)
+            .child(heading("Connect Onshape", k))
+            .child(label(
+                "1. Install the TrackPad CAD extension in Chrome or Edge.",
+                k,
+            ))
+            .child(label(
+                "2. Open your Onshape document and allow local-network access if asked.",
+                k,
+            ))
+            .child(label(
+                "3. Enable navigation and move your pointer over the canvas.",
+                k,
+            ))
+            .child(muted(
+                "Keep the app running in the system tray while you work.",
+                k,
+            )),
+    )
 }
 fn advanced_page(s: &Desktop, k: &Kit) -> El {
     let mut preferences=section("advanced-settings",k).child(heading("Navigation",k))
@@ -1061,6 +1051,7 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
             "tab-Connection",
             &symbols::LINK,
         ),
+        ("Fusion", Page::Fusion, "tab-Fusion", &symbols::FUSION),
         (
             "Settings",
             Page::Advanced,
@@ -1070,8 +1061,13 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
     ] {
         navigation = navigation.child(
             navigation_row(
-                sidebar_item(name, symbol, s.page == page, &k)
-                    .on_press(move |s: &mut Desktop| s.page = page),
+                sidebar_item(name, symbol, s.page == page, &k).on_press(move |s: &mut Desktop| {
+                    if page == Page::Fusion {
+                        s.open_fusion()
+                    } else {
+                        s.page = page
+                    }
+                }),
                 s.page == page,
                 &k,
             )
@@ -1085,12 +1081,20 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
             _ => ("Orbit", gesture_instruction(Gesture::Orbit)),
         },
         Page::Roll => ("Roll", gesture_instruction(Gesture::Roll)),
-        Page::Connection => ("Connection", "Check your trackpad and Onshape connection."),
+        Page::Connection => (
+            "Connection",
+            "Check your trackpad, Onshape and Fusion connections.",
+        ),
+        Page::Fusion => (
+            "Autodesk Fusion",
+            "Use your trackpad to orbit, pan, zoom and roll in Fusion.",
+        ),
         Page::Advanced => ("Settings", "Adjust navigation across all gestures."),
     };
     let body = match s.page {
         Page::Motion | Page::Roll => gesture_page(s, &k),
         Page::Connection => connection_page(s, &k),
+        Page::Fusion => fusion_setup::page(s, &k),
         Page::Advanced => advanced_page(s, &k),
     };
     let feedback = if !s.message.is_empty() {
@@ -1165,7 +1169,7 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
                                 .continuous_corners()
                                 .key("toggle-navigation")
                                 .help(format!(
-                                    "{} toggles navigation in Onshape",
+                                    "{} toggles navigation in Onshape or Fusion",
                                     s.settings.toggle_key
                                 )),
                         ),
@@ -1189,7 +1193,9 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
                         .scroll(ScrollSpec::default())
                         .child(body),
                 )
-                .child(
+                .child(if s.page == Page::Fusion && !s.dirty {
+                    col().h(0.)
+                } else {
                     row()
                         .w_full()
                         .center_y()
@@ -1224,8 +1230,8 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
                                 .radius(ACTION_RADIUS)
                                 .continuous_corners()
                                 .key("save-preferences"),
-                        ),
-                ),
+                        )
+                }),
         )
 }
 fn spec(size: (f32, f32)) -> AppSpec<Desktop> {
@@ -1242,6 +1248,7 @@ fn spec(size: (f32, f32)) -> AppSpec<Desktop> {
             }),
             ("roll", |s| s.page = Page::Roll),
             ("connection", |s| s.page = Page::Connection),
+            ("fusion", Desktop::open_fusion),
             ("advanced", |s| s.page = Page::Advanced),
         ],
         min_size: Some((620., 620.)),
@@ -1323,8 +1330,11 @@ pub fn run(app: Arc<App>, background: bool) -> anyhow::Result<()> {
 /// Render the desktop UI without starting capture or the loopback service.
 #[cfg(any(debug_assertions, feature = "ui-tooling"))]
 pub fn preview(app: Arc<App>, args: Vec<String>, size: (f32, f32)) -> anyhow::Result<()> {
+    // Keep preview installs beside the temporary preferences, outside Fusion.
+    let mut state = Desktop::new(app);
+    let settings_path = state.app.store.lock().unwrap().path.clone();
+    state.fusion_setup.directory = Some(settings_path.with_file_name("AddIns").join("TrackpadCAD"));
     if args.is_empty() {
-        let state = Desktop::new(app);
         return settings_window(&state)
             .init(move || state)
             .try_run()
@@ -1335,7 +1345,7 @@ pub fn preview(app: Arc<App>, args: Vec<String>, size: (f32, f32)) -> anyhow::Re
         .compositor(liquid::LiquidGlass::default())
         .cpu_first(CpuFirst::Auto)
         .args(args)
-        .init(move || Desktop::new(app))
+        .init(move || state)
         .try_run()
         .map_err(anyhow::Error::msg)
 }
@@ -1353,6 +1363,76 @@ mod tests {
     }
     fn press(rt: &mut Runtime<Desktop>, key: &str) {
         rt.click(key);
+    }
+    #[test]
+    fn fusion_setup_installs_and_repairs_only_bundled_files() {
+        use crate::fusion::{Installation, installation};
+        let (dir, mut rt) = runtime();
+        let root = dir.path().join("AddIns/TrackpadCAD");
+        rt.state.fusion_setup.directory = Some(root.clone());
+        press(&mut rt, "tab-Connection");
+        press(&mut rt, "setup-fusion");
+        assert!(rt.state.page == Page::Fusion);
+        assert!(!root.exists());
+        assert!(rt.find("reset-motion").is_none());
+        let ([x, y, w, h], _) = rt.presented("install-fusion").unwrap();
+        assert!(x >= 0. && y >= 0. && x + w <= WINDOW_SIZE.0 && y + h <= WINDOW_SIZE.1);
+        press(&mut rt, "install-fusion");
+        assert_eq!(installation(&root).unwrap(), Installation::Current);
+        assert!(!rt.state.status.fusion_connected);
+        assert!(!rt.state.dirty);
+        std::fs::write(root.join("custom.txt"), "keep").unwrap();
+        std::fs::write(root.join("bridge.py"), "old").unwrap();
+        // An external change must be displayed before replacement.
+        press(&mut rt, "install-fusion");
+        assert_eq!(installation(&root).unwrap(), Installation::Different);
+        press(&mut rt, "install-fusion");
+        assert_eq!(installation(&root).unwrap(), Installation::Current);
+        assert_eq!(
+            std::fs::read_to_string(root.join("custom.txt")).unwrap(),
+            "keep"
+        );
+    }
+
+    #[test]
+    fn fusion_setup_recovers_from_an_unreadable_destination() {
+        let (dir, mut rt) = runtime();
+        let root = dir.path().join("AddIns/TrackpadCAD");
+        let blocked = root.join("TrackpadCAD.py");
+        std::fs::create_dir_all(&blocked).unwrap();
+        rt.state.fusion_setup.directory = Some(root);
+        press(&mut rt, "tab-Fusion");
+        assert!(rt.find("fusion-error").is_some());
+        std::fs::remove_dir(&blocked).unwrap();
+        press(&mut rt, "install-fusion");
+        assert!(rt.find("fusion-error").is_none());
+        assert!(!blocked.exists());
+    }
+
+    #[test]
+    fn fusion_setup_checks_for_a_live_session_before_writing() {
+        let (dir, mut rt) = runtime();
+        let root = dir.path().join("AddIns/TrackpadCAD");
+        rt.state.fusion_setup.directory = Some(root.clone());
+        press(&mut rt, "tab-Fusion");
+        rt.state
+            .app
+            .fusion
+            .lock()
+            .unwrap()
+            .update(&crate::fusion::Frame {
+                session: "a".repeat(32),
+                context: "doc".into(),
+                active: false,
+                shift: false,
+                toggle: false,
+                resume_auto: false,
+                camera: None,
+                pick: None,
+            });
+        press(&mut rt, "install-fusion");
+        assert!(rt.state.status.fusion_connected);
+        assert!(!root.exists());
     }
     #[test]
     fn settings_window_has_one_logical_size() {

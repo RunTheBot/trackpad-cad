@@ -1,9 +1,10 @@
 //! Fusion camera adapter. The add-in owns API calls; gesture math stays in Rust.
 use crate::{capture::Control, config::Settings, gesture::Motion, navigation::View};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use glam::{DMat4, DVec3};
 use serde::{Deserialize, Serialize};
 use std::{
+    path::{Path, PathBuf},
     sync::atomic::Ordering,
     time::{Duration, Instant},
 };
@@ -267,23 +268,63 @@ const ADDIN: &[(&str, &str)] = &[
         include_str!("../fusion/TrackpadCAD/native_input.py"),
     ),
 ];
-pub fn install(directory: Option<std::path::PathBuf>) -> Result<std::path::PathBuf> {
+pub(crate) fn addin_directory() -> Result<PathBuf> {
+    ensure!(
+        cfg!(any(windows, target_os = "macos")),
+        "Fusion is available on Windows and macOS."
+    );
+    Ok(dirs::config_dir()
+        .context("Could not locate your user configuration folder.")?
+        .join("Autodesk")
+        .join("Autodesk Fusion 360")
+        .join("API")
+        .join("AddIns")
+        .join("TrackpadCAD"))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Installation {
+    Missing,
+    Different,
+    Current,
+}
+
+pub(crate) fn installation(root: &Path) -> Result<Installation> {
+    let mut found = 0;
+    for (name, content) in ADDIN {
+        let path = root.join(name);
+        match std::fs::read(&path) {
+            Ok(bytes) if bytes == content.as_bytes() => found += 1,
+            Ok(_) => return Ok(Installation::Different),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).with_context(|| format!("Could not read {}", path.display())),
+        }
+    }
+    Ok(if found == 0 {
+        Installation::Missing
+    } else if found == ADDIN.len() {
+        Installation::Current
+    } else {
+        Installation::Different
+    })
+}
+
+pub fn install(directory: Option<PathBuf>) -> Result<PathBuf> {
     let root = match directory {
         Some(root) => root,
-        None => {
-            ensure!(
-                cfg!(any(windows, target_os = "macos")),
-                "Fusion is available on Windows and macOS."
-            );
-            dirs::config_dir()
-                .ok_or_else(|| anyhow::anyhow!("No user configuration directory."))?
-                .join("Autodesk/Autodesk Fusion 360/API/AddIns/TrackpadCAD")
-        }
+        None => addin_directory()?,
     };
-    std::fs::create_dir_all(&root)?;
+    std::fs::create_dir_all(&root)
+        .with_context(|| format!("Could not create {}", root.display()))?;
     for (name, content) in ADDIN {
-        std::fs::write(root.join(name), content)?;
+        let path = root.join(name);
+        std::fs::write(&path, content)
+            .with_context(|| format!("Could not write {}", path.display()))?;
     }
+    ensure!(
+        installation(&root)? == Installation::Current,
+        "Could not verify the Fusion add-in files."
+    );
     Ok(root)
 }
 

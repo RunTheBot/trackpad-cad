@@ -7,7 +7,22 @@ runs on a worker thread using Python's standard library. No browser extension,
 
 ## Install
 
-Use a desktop build containing Fusion support. In a terminal next to the app:
+1. Open **Fusion** in the TrackPad CAD sidebar and select **Install add-in**.
+   The app verifies all four files and shows **Waiting for Fusion**.
+2. In Fusion, open **Utilities > Add-Ins > Scripts and Add-Ins**. Search for
+   **TrackpadCAD** and turn on **Run** and **Run on Startup**.
+3. When the desktop app shows **Connected**, select **Enable** if navigation
+   is paused. Move the pointer over the Fusion canvas and drag two fingers to orbit.
+
+The installer writes only its four bundled files in the current user's
+`Autodesk/Autodesk Fusion 360/API/AddIns/TrackpadCAD` folder. To update, stop
+TrackpadCAD in Fusion, choose **Update add-in** on the desktop app's **Fusion**
+page, then run it again in Fusion. Updates replace local edits to the four files.
+If they already match this build, the page offers **Reinstall** while disconnected.
+
+### Command line
+
+You can also install from a terminal next to the app and then follow steps 2 and 3.
 
 ```powershell
 .\trackpad-cad.exe install-fusion
@@ -16,13 +31,7 @@ Use a desktop build containing Fusion support. In a terminal next to the app:
 On macOS, use `trackpad-cad install-fusion` with the app executable. macOS Fusion
 support is untested. Fusion has no native Linux version.
 
-In Fusion, open **Utilities > Add-Ins > Scripts and Add-Ins**. Search for
-**TrackpadCAD**, turn on **Run**, and leave **Run on Startup** checked. Then enable
-navigation in the TrackPad CAD desktop app and move the pointer over the canvas.
-
-The installer writes only its four bundled files in the current user's
-`Autodesk/Autodesk Fusion 360/API/AddIns/TrackpadCAD` folder. Stop the add-in in
-Fusion before updating it, then run it again. You can also add the source folder
+You can also add the source folder
 `fusion/TrackpadCAD` directly through Fusion's add-in manager.
 
 ## Controls
