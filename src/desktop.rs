@@ -1,10 +1,10 @@
 use crate::{config::Settings, server::App};
 use rune::{
-    col, row, text, AppSpec, ColorScheme, CpuFirst, Cx, El, ScrollSpec, TextEdit, TextStyle, Tx,
+    AppSpec, ColorScheme, CpuFirst, Cx, El, ScrollSpec, TextEdit, TextStyle, Tx, col, row, text,
 };
 use rune_kit::{Button, ButtonVariant, Kit, Slider, TextInput};
 use std::{
-    sync::{atomic::Ordering, Arc},
+    sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
@@ -840,7 +840,7 @@ fn advanced_page(s: &Desktop, k: &Kit) -> El {
 #[cfg(windows)]
 fn minimize_window(s: &mut Desktop) {
     use rune::raw_window_handle::RawWindowHandle;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindowAsync, SW_MINIMIZE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_MINIMIZE, ShowWindowAsync};
 
     // Rune treats fixed borderless windows as HUDs and ignores Tx::minimize.
     // Its WindowHandle is refreshed across native close/reopen cycles.

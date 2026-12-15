@@ -1,18 +1,9 @@
 //! Keep the blurred desktop in its own clipped visual below Rune's UI.
 //! A DWM whole-window backdrop also paints outside the rounded frame.
 use super::{Desktop, FRAME_RADIUS};
-use rune::{raw_window_handle::RawWindowHandle, Tx, WindowGeometry};
+use rune::{Tx, WindowGeometry, raw_window_handle::RawWindowHandle};
 use windows::{
-    core::{Interface, Result},
     System::{DispatcherQueue, DispatcherQueueController},
-    Win32::{
-        Foundation::HWND,
-        Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_HOSTBACKDROPBRUSH},
-        System::WinRT::{
-            Composition::ICompositorDesktopInterop, CreateDispatcherQueueController,
-            DispatcherQueueOptions, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT,
-        },
-    },
     UI::{
         Composition::{
             CompositionRoundedRectangleGeometry, Compositor, Desktop::DesktopWindowTarget,
@@ -20,6 +11,15 @@ use windows::{
         },
         ViewManagement::UISettings,
     },
+    Win32::{
+        Foundation::HWND,
+        Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute},
+        System::WinRT::{
+            Composition::ICompositorDesktopInterop, CreateDispatcherQueueController,
+            DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT, DispatcherQueueOptions,
+        },
+    },
+    core::{Interface, Result},
 };
 use windows_numerics::Vector2;
 
