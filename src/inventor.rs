@@ -3,15 +3,24 @@ use std::path::{Path, PathBuf};
 
 const FILES: [&str; 2] = ["TrackPadCad.Inventor.dll", "TrackPadCad.Inventor.deps.json"];
 const MANIFEST: &str = "TrackPadCAD.addin";
+const FIRST_YEAR: u32 = 2025;
 
 pub fn payload_directory() -> Result<PathBuf> {
     let bundled = std::env::current_exe()?
         .parent()
         .context("Could not locate executable directory.")?
         .join("inventor");
-    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("native/inventor-dotnet/bin/Release/net10.0-windows");
-    [bundled, dev].into_iter().find(|p| p.join(FILES[0]).is_file()).context("Inventor add-in files were not found. Build native/inventor-dotnet or use a release package.")
+    let mut candidates = vec![bundled];
+    if cfg!(debug_assertions) {
+        candidates.push(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("native/inventor-dotnet/bin/Release/net10.0-windows"),
+        );
+    }
+    candidates
+        .into_iter()
+        .find(|p| FILES.iter().all(|name| p.join(name).is_file()))
+        .context("Inventor add-in files were not found. Build native/inventor-dotnet or use a release package.")
 }
 
 pub fn install_directory() -> Result<PathBuf> {
@@ -21,12 +30,18 @@ pub fn install_directory() -> Result<PathBuf> {
         .join("TrackPad CAD/Inventor"))
 }
 
-pub fn addin_directories() -> Vec<PathBuf> {
+pub fn addin_directories() -> Result<Vec<PathBuf>> {
     let Some(config) = dirs::config_dir() else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    let Ok(entries) = std::fs::read_dir(config.join("Autodesk")) else {
-        return Vec::new();
+    Ok(addin_directories_in(&config.join("Autodesk"))?)
+}
+
+fn addin_directories_in(autodesk: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let entries = match std::fs::read_dir(autodesk) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
     };
     let mut dirs: Vec<_> = entries
         .flatten()
@@ -37,7 +52,7 @@ pub fn addin_directories() -> Vec<PathBuf> {
             if year.len() == 4
                 && year.starts_with("20")
                 && year.bytes().all(|b| b.is_ascii_digit())
-                && year.parse::<u32>().ok()? >= 2025
+                && year.parse::<u32>().ok()? >= FIRST_YEAR
                 && entry.path().is_dir()
             {
                 Some(entry.path().join("Addins"))
@@ -47,13 +62,21 @@ pub fn addin_directories() -> Vec<PathBuf> {
         })
         .collect();
     dirs.sort();
-    dirs
+    Ok(dirs)
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
 }
 
 pub fn manifest(dll: &Path) -> String {
     format!(
-        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<Addin Type=\"Standard\">\n\t<ClassId>{{0D5B7C1A-8E24-4F6B-A9D3-5C7E2B418F60}}</ClassId>\n\t<ClientId>{{0D5B7C1A-8E24-4F6B-A9D3-5C7E2B418F60}}</ClientId>\n\t<DisplayName>TrackPad CAD</DisplayName>\n\t<Description>Native multitouch trackpad navigation</Description>\n\t<Assembly>{}</Assembly>\n\t<LoadOnStartUp>1</LoadOnStartUp>\n\t<UserUnloadable>1</UserUnloadable>\n\t<Hidden>0</Hidden>\n\t<SupportedSoftwareVersionGreaterThan>19..</SupportedSoftwareVersionGreaterThan>\n\t<DataVersion>1</DataVersion>\n\t<UserInterfaceVersion>1</UserInterfaceVersion>\n</Addin>\n",
-        dll.display()
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<Addin Type=\"Standard\">\n\t<ClassId>{{0D5B7C1A-8E24-4F6B-A9D3-5C7E2B418F60}}</ClassId>\n\t<ClientId>{{0D5B7C1A-8E24-4F6B-A9D3-5C7E2B418F60}}</ClientId>\n\t<DisplayName>TrackPad CAD</DisplayName>\n\t<Description>Native multitouch trackpad navigation</Description>\n\t<Assembly>{}</Assembly>\n\t<LoadOnStartUp>1</LoadOnStartUp>\n\t<UserUnloadable>1</UserUnloadable>\n\t<Hidden>0</Hidden>\n\t<SupportedSoftwareVersionGreaterThan>28..</SupportedSoftwareVersionGreaterThan>\n\t<DataVersion>1</DataVersion>\n\t<UserInterfaceVersion>1</UserInterfaceVersion>\n</Addin>\n",
+        escape(&dll.display().to_string())
     )
 }
 
@@ -115,6 +138,16 @@ pub fn installation(
     })
 }
 
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut temporary = path.as_os_str().to_owned();
+    temporary.push(".tmp");
+    let temporary = PathBuf::from(temporary);
+    std::fs::write(&temporary, bytes)?;
+    std::fs::rename(&temporary, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&temporary);
+    })
+}
+
 pub fn install(
     files_dir: Option<PathBuf>,
     manifest_dirs: Option<Vec<PathBuf>>,
@@ -124,7 +157,10 @@ pub fn install(
         Some(p) => p,
         None => install_directory()?,
     })?;
-    let dirs = manifest_dirs.unwrap_or_else(addin_directories);
+    let dirs = match manifest_dirs {
+        Some(dirs) => dirs,
+        None => addin_directories()?,
+    };
     ensure!(
         !dirs.is_empty(),
         "Inventor 2025 or newer was not found. Start Inventor once, then try again."
@@ -133,18 +169,20 @@ pub fn install(
         Some(p) => p,
         None => payload_directory()?,
     };
-    std::fs::create_dir_all(&root)
-        .with_context(|| format!("Could not create {}", root.display()))?;
+    // Read every payload file before touching the install, so a missing file leaves the old install intact.
+    let mut files = Vec::new();
     for name in FILES {
         let source = payload.join(name);
-        let dest = root.join(name);
         let bytes = std::fs::read(&source)
             .with_context(|| format!("Could not read {}", source.display()))?;
-        std::fs::write(&dest, bytes).map_err(|e| {
-            if name == FILES[0]
-                && (e.kind() == std::io::ErrorKind::PermissionDenied
-                    || matches!(e.raw_os_error(), Some(32 | 5)))
-            {
+        files.push((root.join(name), bytes));
+    }
+    std::fs::create_dir_all(&root)
+        .with_context(|| format!("Could not create {}", root.display()))?;
+    for (dest, bytes) in &files {
+        write_atomic(dest, bytes).map_err(|e| {
+            // 32 = sharing violation: Inventor has the DLL loaded.
+            if e.kind() == std::io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(32) {
                 anyhow::anyhow!("Close Inventor, then install again.")
             } else {
                 anyhow::anyhow!(e).context(format!("Could not write {}", dest.display()))
@@ -155,7 +193,7 @@ pub fn install(
         std::fs::create_dir_all(dir)
             .with_context(|| format!("Could not create {}", dir.display()))?;
         let path = dir.join(MANIFEST);
-        std::fs::write(&path, manifest(&root.join(FILES[0])))
+        write_atomic(&path, manifest(&root.join(FILES[0])).as_bytes())
             .with_context(|| format!("Could not write {}", path.display()))?;
     }
     ensure!(
@@ -163,6 +201,42 @@ pub fn install(
         "Could not verify the Inventor add-in files."
     );
     Ok(root)
+}
+
+/// Removes the add-in manifests and files. Every location is tried even if one fails (for example a
+/// locked DLL); the first failure is returned afterwards.
+pub fn uninstall(files_dir: Option<PathBuf>, manifest_dirs: Option<Vec<PathBuf>>) -> Result<bool> {
+    let root = match files_dir {
+        Some(p) => p,
+        None => install_directory()?,
+    };
+    let dirs = match manifest_dirs {
+        Some(dirs) => dirs,
+        None => addin_directories()?,
+    };
+    let mut found = false;
+    let mut failure = None;
+    let mut remove = |path: PathBuf| match std::fs::remove_file(&path) {
+        Ok(()) => found = true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            failure.get_or_insert(anyhow::anyhow!(e).context(format!(
+                "Could not remove {}. Close Inventor, then try again.",
+                path.display()
+            )));
+        }
+    };
+    for dir in &dirs {
+        remove(dir.join(MANIFEST));
+    }
+    for name in FILES {
+        remove(root.join(name));
+    }
+    let _ = std::fs::remove_dir(&root);
+    match failure {
+        Some(e) => Err(e),
+        None => Ok(found),
+    }
 }
 
 #[cfg(test)]
@@ -181,6 +255,36 @@ mod tests {
         for name in FILES {
             std::fs::write(payload.join(name), name).unwrap();
         }
+        let odd = manifest(Path::new("C:/Users/A&B <x>/a.dll"));
+        assert!(odd.contains("<Assembly>C:/Users/A&amp;B &lt;x&gt;/a.dll</Assembly>"));
+        let autodesk = tmp.path().join("Autodesk");
+        for name in [
+            "Inventor 2024",
+            "Inventor 2026",
+            "Inventor 2027",
+            "Inventor Foo",
+            "Fusion",
+        ] {
+            std::fs::create_dir_all(autodesk.join(name)).unwrap();
+        }
+        let found: Vec<_> = addin_directories_in(&autodesk)
+            .unwrap()
+            .iter()
+            .map(|p| {
+                p.parent()
+                    .unwrap()
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(found, ["Inventor 2026", "Inventor 2027"]);
+        assert!(
+            addin_directories_in(&tmp.path().join("missing"))
+                .unwrap()
+                .is_empty()
+        );
         let xml = manifest(&root.join(FILES[0]));
         assert!(xml.starts_with("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"));
         assert!(xml.contains(&format!(
@@ -219,5 +323,8 @@ mod tests {
             installation(&root, &dirs, &payload).unwrap(),
             Installation::Different
         );
+        assert!(uninstall(Some(root.clone()), Some(dirs.clone())).unwrap());
+        assert!(!dirs[0].join(MANIFEST).exists() && !root.join(FILES[0]).exists());
+        assert!(!uninstall(Some(root.clone()), Some(dirs.clone())).unwrap());
     }
 }

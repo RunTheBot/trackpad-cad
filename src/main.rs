@@ -39,6 +39,8 @@ enum Command {
     },
     /// Install the bundled Inventor add-in for the current user.
     InstallInventor,
+    /// Remove the Fusion and Inventor add-ins installed for the current user. Used by the uninstaller.
+    UninstallAddins,
     /// Replay JSONL contact samples without opening input devices or sending camera motion.
     Replay { file: PathBuf },
     /// Render a Rune UI preview using temporary preferences, without capture or a server.
@@ -48,7 +50,7 @@ enum Command {
         output: Option<PathBuf>,
         #[arg(long)]
         tree: Option<PathBuf>,
-        #[arg(long, default_value="motion", value_parser=["motion","pan","zoom","roll","connection","fusion","inventor","advanced"])]
+        #[arg(long, default_value="motion", value_parser=["motion","pan","zoom","roll","connection","desktop","advanced"])]
         page: String,
         #[arg(long, default_value_t=940, value_parser=clap::value_parser!(u32).range(620..=3000))]
         width: u32,
@@ -78,6 +80,23 @@ fn main() -> Result<()> {
         println!(
             "Restart Inventor. If it is listed as blocked, open Tools > Add-Ins, clear Block and tick Loaded/Unloaded."
         );
+        return Ok(());
+    }
+    if let Some(Command::UninstallAddins) = &args.command {
+        // Best effort: an uninstaller must finish even when an add-in is locked or was never installed.
+        match trackpad_cad::fusion::uninstall(None) {
+            Ok(true) => println!("Removed the Fusion add-in."),
+            Ok(false) => {}
+            Err(e) => eprintln!("Fusion add-in: {e:#}"),
+        }
+        match trackpad_cad::inventor::uninstall(None, None) {
+            Ok(true) => println!("Removed the Inventor add-in."),
+            Ok(false) => {}
+            Err(e) => eprintln!("Inventor add-in: {e:#}"),
+        }
+        if let Some(data) = dirs::data_local_dir() {
+            let _ = std::fs::remove_dir_all(data.join("TrackPad CAD").join("fusion"));
+        }
         return Ok(());
     }
     #[cfg(any(debug_assertions, feature = "ui-tooling"))]

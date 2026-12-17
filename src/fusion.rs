@@ -358,9 +358,50 @@ pub fn install(directory: Option<PathBuf>) -> Result<PathBuf> {
     Ok(root)
 }
 
+/// Removes the installed add-in files; leaves any file we did not install.
+pub fn uninstall(directory: Option<PathBuf>) -> Result<bool> {
+    let root = match directory {
+        Some(root) => root,
+        None => addin_directory()?,
+    };
+    if !root.is_dir() {
+        return Ok(false);
+    }
+    for (name, _) in ADDIN {
+        remove_file(&root.join(name))?;
+    }
+    let _ = std::fs::remove_dir_all(root.join("__pycache__"));
+    let _ = std::fs::remove_dir(&root);
+    Ok(true)
+}
+
+fn remove_file(path: &Path) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).with_context(|| format!("Could not remove {}", path.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn uninstall_removes_only_the_installed_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("TrackpadCAD");
+        assert!(!uninstall(Some(root.clone())).unwrap());
+        install(Some(root.clone())).unwrap();
+        std::fs::write(root.join("mine.txt"), "keep").unwrap();
+        assert!(uninstall(Some(root.clone())).unwrap());
+        assert!(root.join("mine.txt").is_file());
+        assert!(!root.join("TrackpadCAD.py").exists());
+        std::fs::remove_file(root.join("mine.txt")).unwrap();
+        install(Some(root.clone())).unwrap();
+        uninstall(Some(root.clone())).unwrap();
+        assert!(!root.exists());
+    }
     fn camera() -> Camera {
         Camera {
             eye: [0., 0., 10.],

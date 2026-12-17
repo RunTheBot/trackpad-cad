@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity name="trackpad_cad_inventor" version="2.3.1.0" type="win32" />
-  <file name="trackpad_cad_inventor.dll">
-    <comClass clsid="{6F1D0C3E-5B7A-4E0B-9C2D-7A41E9B3D582}" threadingModel="Both" progid="TrackPadCAD.Inventor.AddIn" description="TrackPad CAD" />
-  </file>
-</assembly>

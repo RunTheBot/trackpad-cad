@@ -1,5 +1,6 @@
 use super::{ACTION_RADIUS, Desktop, Page, heading, label, muted, section, symbols, ui_type};
 use crate::inventor::{self, Installation};
+use anyhow::Context;
 use rune::{El, col, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 use std::path::PathBuf;
@@ -24,10 +25,12 @@ impl Desktop {
                 None => inventor::install_directory()?,
             };
             setup.directory = Some(folder.clone());
-            let dirs = setup
-                .manifest_dirs
-                .clone()
-                .unwrap_or_else(inventor::addin_directories);
+            let dirs = match &setup.manifest_dirs {
+                Some(dirs) => dirs.clone(),
+                None => {
+                    inventor::addin_directories().context("Could not read the Autodesk folder.")?
+                }
+            };
             let payload = match &setup.payload {
                 Some(path) => path.clone(),
                 None => inventor::payload_directory()?,

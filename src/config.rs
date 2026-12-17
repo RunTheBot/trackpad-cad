@@ -122,14 +122,33 @@ pub struct Store {
     pub imported: bool,
 }
 impl Store {
+    fn read(path: &Path) -> Result<Settings> {
+        let settings: Settings = serde_json::from_slice(&fs::read(path)?)?;
+        settings.validate()?;
+        Ok(settings)
+    }
     pub fn open(directory: &Path, legacy: Option<&Path>) -> Result<Self> {
         let path = directory.join("settings.json");
+        if path.exists() && Self::read(&path).is_err() {
+            // A corrupt file, or one written by a newer build, must not stop the app from starting.
+            // Keep it beside the new defaults so nothing is lost.
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            let kept = path.with_file_name(format!("settings.json.bad-{stamp}"));
+            fs::rename(&path, &kept).with_context(|| {
+                format!(
+                    "Settings are invalid and could not be moved to {}.",
+                    kept.display()
+                )
+            })?;
+            tracing::warn!(
+                "Settings were invalid; kept the old file as {}",
+                kept.display()
+            );
+        }
         let (settings, imported) = if path.exists() {
-            (
-                serde_json::from_slice(&fs::read(&path)?)
-                    .context("Settings are invalid; the original file has been kept.")?,
-                false,
-            )
+            (Self::read(&path)?, false)
         } else if let Some(old) = legacy.filter(|p| p.exists()) {
             let old: serde_json::Value = serde_json::from_slice(&fs::read(old)?)?;
             let mut settings = Settings::default();
@@ -191,6 +210,28 @@ mod tests {
         s.linux_device = "/dev/input/event1/../../etc/passwd".into();
         assert!(s.validate().is_err());
         assert!(!Settings::default().allows_url("https://cad.onshape.com.evil/documents/"));
+    }
+    #[test]
+    fn corrupt_settings_are_kept_and_replaced_by_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("settings.json"), b"{ not json").unwrap();
+        let store = Store::open(dir.path(), None).unwrap();
+        assert_eq!(store.settings, Settings::default());
+        let kept: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("settings.json.bad-")
+            })
+            .collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(fs::read(kept[0].path()).unwrap(), b"{ not json");
+        assert_eq!(
+            Store::open(dir.path(), None).unwrap().settings,
+            Settings::default()
+        );
     }
     #[test]
     fn migration_preserves_legacy_and_starts_paused() {

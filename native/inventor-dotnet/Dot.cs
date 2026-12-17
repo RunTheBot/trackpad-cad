@@ -24,6 +24,7 @@ sealed class Dot
         var p = _app.TransientGeometry.CreatePoint(point[0], point[1], point[2]);
         if (_graphics is null)
         {
+            RemoveStale(document);
             _data = document.NonTransactingGraphicsDataSetsCollection.Add(Id);
             _coords = _data.CreateCoordinateSet(1);
             _coords.Add(1, p);
@@ -36,6 +37,13 @@ sealed class Dot
         }
         _at = point;
         _app.ActiveView.Update();
+    }
+
+    // A crash or an aborted rebuild can leave an entry with our fixed id, which would make Add throw forever.
+    static void RemoveStale(Inv.Document document)
+    {
+        try { document.NonTransactingClientGraphicsCollection[Id].Delete(); } catch { }
+        try { document.NonTransactingGraphicsDataSetsCollection[Id].Delete(); } catch { }
     }
 
     public void Clear(bool update = true)

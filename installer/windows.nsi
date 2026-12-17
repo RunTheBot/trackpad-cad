@@ -129,6 +129,11 @@ FunctionEnd
 !include "${UNINSTALL_INCLUDE}"
 Section "Uninstall"
   SetShellVarContext current
+  ; Remove the Fusion and Inventor add-ins first, while the executable still exists. Best effort.
+  ${If} ${FileExists} "$INSTDIR\trackpad-cad.exe"
+    nsExec::Exec '"$INSTDIR\trackpad-cad.exe" uninstall-addins'
+    Pop $0
+  ${EndIf}
   ClearErrors
   Delete "$INSTDIR\trackpad-cad.exe"
   ${If} ${Errors}

@@ -6,3 +6,6 @@ node_modules/
 *.user
 *.log
 *.pem
+bin/
+obj/
+.vs/

@@ -27,16 +27,24 @@ _cast_time = 0.
 _dot = None
 _dot_key = None
 _swept = False
-_last_seen = None
+_sprite = None
+_last_error = None
 
 
-_DOT_IMAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "orbit_point_16.png")
+def _data_dir():
+    # A per-user folder only: never a shared temp directory.
+    base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "Library", "Logs")
+    path = os.path.join(base, "TrackPad CAD", "fusion")
+    os.makedirs(path, exist_ok=True)
+    return path
 
 
 def _dot_image():
-    """Write the dot sprite once: a blue disc with a white ring and a dark edge, antialiased."""
-    if os.path.exists(_DOT_IMAGE):
-        return
+    """Path of the dot sprite: a blue disc with a white ring and a dark edge. Written once, atomically."""
+    global _sprite
+    if _sprite:
+        return _sprite
+    path = os.path.join(_data_dir(), "orbit_point_16.png")
     size, rows = 16, []
     for y in range(size):
         row = b"\0"
@@ -57,17 +65,22 @@ def _dot_image():
         return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
     png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)) +
            chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b""))
-    with open(_DOT_IMAGE, "wb") as file:
+    temporary = path + ".tmp"
+    with open(temporary, "wb") as file:
         file.write(png)
+    os.replace(temporary, path)
+    _sprite = path
+    return path
 
 
-def _clear_dot():
+def _clear_dot(refresh=True):
     global _dot, _dot_key
     group, _dot, _dot_key = _dot, None, None
     if group:
         try:
             group.deleteMe()
-            _redraw()
+            if refresh:
+                _redraw()
         except Exception:
             pass
 
@@ -76,15 +89,24 @@ _DOT_ID = "TrackPadCAD.orbit"
 
 
 def _note(message):
-    path = os.path.join(os.environ.get("LOCALAPPDATA", ""), "TrackPad CAD", "fusion", "addin.log")
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
+        path = os.path.join(_data_dir(), "addin.log")
         if os.path.exists(path) and os.path.getsize(path) > 256 * 1024:
             os.remove(path)
         with open(path, "a", encoding="utf-8") as file:
             file.write("[%s] %s\n" % (time.strftime("%H:%M:%S"), message))
     except Exception:
         pass
+
+
+def _fail(what):
+    """Log a failure once until the message changes, so a per-frame failure cannot flood the log."""
+    global _last_error
+    message = what + ": " + traceback.format_exc().strip().splitlines()[-1]
+    if message != _last_error:
+        _last_error = message
+        _note(message)
+        _app.log("TrackPad CAD " + message)
 
 
 def _sweep():
@@ -94,30 +116,24 @@ def _sweep():
         if not design:
             continue
         components = [design.rootComponent] + [c for c in design.allComponents if c != design.rootComponent]
-        _note("sweep %s: %d components" % (document.name, len(components)))
         for component in components:
             groups = component.customGraphicsGroups
             for i in range(groups.count - 1, -1, -1):
                 try:
                     group = groups.item(i)
-                    kinds = [type(group.item(k)).__name__ for k in range(group.count)]
-                    # Earlier builds left groups with no id; a group holding only point sets is ours.
-                    ours = group.id == _DOT_ID or (group.count > 0 and all(
-                        adsk.fusion.CustomGraphicsPointSet.cast(group.item(k)) for k in range(group.count)))
-                    _note("sweep %s/%s group id=%r entities=%s ours=%s" % (document.name, component.name, group.id, kinds, ours))
-                    if ours:
+                    # Only our own dot: other add-ins' graphics must survive.
+                    if group.id == _DOT_ID:
                         group.deleteMe()
                 except Exception:
-                    _note("sweep failed: " + traceback.format_exc())
+                    _fail("sweep failed")
     _redraw()
 
 
 def _clean(reason):
-    _note("sweep: " + reason)
     try:
         _sweep()
     except Exception:
-        _note("sweep error: " + traceback.format_exc())
+        _fail("sweep (%s) failed" % reason)
 
 
 def _redraw():
@@ -131,37 +147,31 @@ def _show_dot(point, context):
     global _dot, _dot_key
     design = adsk.fusion.Design.cast(_app.activeProduct)
     if point is None or not design:
-        if point is not None:
-            _note("dot skipped: active product is not a design")
         return _clear_dot()
     key = (context, tuple(point))
     if _dot_key and _dot_key[0] == context and all(abs(a - b) < 1e-6 for a, b in zip(_dot_key[1], point)):
         return
-    _clear_dot()
+    _clear_dot(refresh=False)
     group = design.rootComponent.customGraphicsGroups.add()
     _dot = group
-    try:
-        group.id = _DOT_ID
-    except Exception:
-        pass
+    group.id = _DOT_ID  # The sweep recognises the dot by this id.
     coordinates = adsk.fusion.CustomGraphicsCoordinates.create(list(map(float, point)))
-    _dot_image()
-    points = group.addPointSet(coordinates, [0], adsk.fusion.CustomGraphicsPointTypes.UserDefinedCustomGraphicsPointType, _DOT_IMAGE)
+    points = group.addPointSet(coordinates, [0],
+        adsk.fusion.CustomGraphicsPointTypes.UserDefinedCustomGraphicsPointType, _dot_image())
     # Draw over the model.
     for item in (group, points):
         try:
             item.depthPriority = 1000
         except Exception:
-            pass
+            _fail("dot depthPriority")
     # New entities are selectable by default; the dot must never be clickable.
     for item in (points, group):
         try:
             item.isSelectable = False
         except Exception:
-            pass
+            _fail("dot isSelectable")
     _dot_key = key
     _redraw()
-    _note("dot drawn at %s" % [round(v, 3) for v in point])
 
 
 def _array(point):
@@ -232,27 +242,32 @@ def _grid_cast(viewport):
     """Viewport center first, else the hit nearest the center on a 5x5 grid over the central 40%."""
     w, h = viewport.width, viewport.height
     center = (w / 2, h / 2)
-    if (hit := _pick(viewport, adsk.core.Point2D.create(*center))) is not None:
-        return hit
+    camera = viewport.camera
+    eye = camera.eye
+    # A hit far behind the view target is background, not what you are looking at.
+    reach = 1.5 * eye.distanceTo(camera.target)
+
+    def near(point):
+        hit = _pick(viewport, point)
+        depth = eye.distanceTo(adsk.core.Point3D.create(*hit)) if hit is not None else None
+        return (depth, hit) if depth is not None and depth <= reach else None
+
+    found = near(adsk.core.Point2D.create(*center))
+    if found:
+        return found[1]
     cells = sorted(((i * .1 * w) ** 2 + (j * .1 * h) ** 2, i, j)
                    for i in range(-2, 3) for j in range(-2, 3) if i or j)
-    camera = viewport.camera
-    eye, best, ring = camera.eye, None, None
-    # A grid hit far behind the view target is background, not what you are looking at.
-    reach = 1.5 * eye.distanceTo(camera.target)
+    best, ring = None, None
     for dist, i, j in cells:
         if best and dist > ring + 1e-9:
             break  # farther than the nearest hit's ring; only equal-distance ties remain
-        hit = _pick(viewport, adsk.core.Point2D.create(center[0] + i * .1 * w, center[1] + j * .1 * h))
-        if hit is None:
-            continue
-        depth = eye.distanceTo(adsk.core.Point3D.create(*hit))
-        if depth > reach:
+        found = near(adsk.core.Point2D.create(center[0] + i * .1 * w, center[1] + j * .1 * h))
+        if not found:
             continue
         if best is None:
-            best, ring = (depth, hit), dist
-        elif depth < best[0]:
-            best = (depth, hit)
+            best, ring = found, dist
+        elif found[0] < best[0]:
+            best = found
     return best[1] if best else None
 
 
@@ -261,9 +276,9 @@ def _should_cast(current, context, touching):
     now = time.monotonic()
     if touching or current is None:
         return False
-    if context != _cast_context:
-        pass  # new document/context: cast once even if the camera is unchanged
-    elif now - _cast_time < .15 or (_cast_camera and _same_camera(current, _cast_camera)):
+    # A new document/context casts once even if the camera is unchanged.
+    if context == _cast_context and (
+            now - _cast_time < .15 or (_cast_camera and _same_camera(current, _cast_camera))):
         return False
     _cast_camera, _cast_context, _cast_time = current, context, now
     return True
@@ -297,39 +312,37 @@ class FrameHandler(adsk.core.CustomEventHandler):
         global _touching, _swept
         if not _bridge or _bridge.stop_event.is_set():
             return
-        if not _swept and _app.activeDocument:
-            _swept = True
-            _clean("first frame")
         frame = {"session": _session, "context": str(_context), "active": False,
                  "shift": False, "toggle": False, "resumeAuto": False, "camera": None, "pick": None}
         try:
             viewport = _app.activeViewport
             document = _app.activeDocument
+            if not _swept and document:
+                _swept = True
+                _clean("first frame")
             reply = _bridge.take_reply()
             if viewport and document:
                 active, point, keys = _cursor(viewport)
                 # A dialog or another window never receives camera motion.
                 active = active and _app.userInterface.isUIEnabled
                 context = "%s:%s" % (_context, document.name)
-                current = _camera(viewport) if active else None
+                try:
+                    current = _camera(viewport) if active else None
+                except Exception:
+                    current = None  # Shortcuts below must still run when the camera cannot be read.
+                    _fail("camera read")
                 if reply:
                     result, source, sent = reply
                     _touching = result.get("contactsDown", False)
                     _shortcuts.toggle_key = result.get("toggleKey", "F8")
                     camera = result.get("camera")
                     orbit = result.get("orbitPoint")
-                    global _last_seen
-                    seen = (bool(active), orbit is None)
-                    if seen != _last_seen:
-                        _last_seen = seen
-                        _note("reply: active=%s orbitPoint=%s" % (active, orbit))
                     try:
                         _show_dot(orbit if active and isinstance(orbit, list) and len(orbit) == 3 else None, context)
                     except Exception:
                         _clear_dot()
-                        _note("orbit point failed: " + traceback.format_exc())
-                        _app.log("TrackPad CAD orbit point: " + traceback.format_exc())
-                    if (camera and _touching and active and source["context"] == context and
+                        _fail("orbit point failed")
+                    if (camera and _touching and active and current and source["context"] == context and
                             time.monotonic() - sent < 0.1 and source.get("camera") and
                             _same_camera(current, source["camera"])):
                         _apply(viewport, camera)
@@ -339,12 +352,12 @@ class FrameHandler(adsk.core.CustomEventHandler):
                     try:
                         frame.update(centerChecked=True, center=_grid_cast(viewport))
                     except Exception:
-                        _app.log("TrackPad CAD center cast: " + traceback.format_exc())
+                        _fail("center cast failed")
                 frame.update(context=context, active=active, shift="Shift" in keys,
                              toggle=toggle, resumeAuto=resume, camera=current,
                              pick=_pick(viewport, point) if pick else None)
         except Exception:
-            _app.log("TrackPad CAD: " + traceback.format_exc())
+            _fail("frame failed")
         finally:
             _bridge.publish(frame)
 
@@ -354,14 +367,12 @@ class DocumentHandler(adsk.core.DocumentEventHandler):
         global _context
         _context += 1
         _clear_dot()
-        _clean("document")
 
 
 class SavingHandler(adsk.core.DocumentEventHandler):
     def notify(self, args):
         # The dot must not be written into the user's file; the next frame draws it again.
         _clear_dot()
-        _clean("saving")
 
 
 def run(context):
@@ -380,7 +391,6 @@ def run(context):
         _clean("start")
         _bridge = Bridge(lambda: _app.fireCustomEvent(_EVENT))
         _bridge.start()
-        _note("add-in started")
         _app.log("TrackPad CAD add-in started. Enable navigation in the desktop app.")
     except Exception:
         if _app:

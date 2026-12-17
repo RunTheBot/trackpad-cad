@@ -80,7 +80,7 @@ impl View {
             .exp();
         let mut extents = self.extents;
         if self.perspective {
-            position += rotation * DVec3::new(0., 0., span * (scale - 1.));
+            position += DMat3::from_quat(orientation) * DVec3::new(0., 0., span * (scale - 1.));
         } else {
             for i in 0..3 {
                 let center = (self.extents[i] + self.extents[i + 3]) / 2.;

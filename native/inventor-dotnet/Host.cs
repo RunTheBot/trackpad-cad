@@ -165,7 +165,7 @@ public sealed class Host : IDisposable
         {
             if (Observe() is { } observed)
             {
-                if (observed.Name != _document) { _document = observed.Name; _context++; }
+                if (observed.Name != _document) { _document = observed.Name; _context++; _orbit = null; }
                 var context = $"{_context}:{observed.Name}";
                 var (active, keys) = Input(observed);
                 if (reply is not null)
@@ -183,7 +183,11 @@ public sealed class Host : IDisposable
                 var (toggle, pick, resume) = _shortcuts.Update(keys, active, _touching);
                 frame.Toggle = toggle;
                 frame.ResumeAuto = resume;
-                if (pick) frame.Pick = Pick(observed);
+                if (pick)
+                {
+                    try { frame.Pick = Pick(observed); }
+                    catch (Exception e) { Log.Write("pick failed: " + e.Message); }
+                }
                 if (active && !_touching && (_castCamera is null || _castContext != context || !Camera.Same(observed.Camera, _castCamera))
                     && System.Diagnostics.Stopwatch.GetTimestamp() - _castTicks >= System.Diagnostics.Stopwatch.Frequency * 150 / 1000)
                 {
@@ -195,7 +199,7 @@ public sealed class Host : IDisposable
                     _castTicks = System.Diagnostics.Stopwatch.GetTimestamp();
                 }
                 if (reply is not null) _orbit = reply.Response.OrbitPoint;
-                UpdateDot(_orbit);
+                UpdateDot(active ? _orbit : null);
                 frame.Shift = keys.Contains("Shift");
                 frame.Active = active;
                 frame.Context = context;
