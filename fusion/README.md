@@ -42,8 +42,8 @@ You can also add the source folder
 - Twist two fingers to roll around the screen-normal axis.
 - F8, or the configured toggle key, enables or pauses navigation while the
   pointer is over Fusion's canvas.
-- Press and release Control twice over a solid model surface to pick an orbit
-  point. Hold Shift and press Control twice to return to Auto.
+- With the orbit center set to Manual in TrackPad CAD, press and release Control
+  twice over a solid model surface to pick an orbit point. Hold Shift and press Control twice to return to Auto.
 
 Sensitivity, inversion, amplification, smoothing, and roll filtering come from
 the desktop app. Auto uses Fusion's current camera target at the start of each

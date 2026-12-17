@@ -108,6 +108,13 @@ async function pack(tag, name, target, metadataFile, output, docs) {
       await copy(path.join(prebuilt, file), path.join(stage, 'inventor', file));
     }
   }
+  // The SolidWorks add-in needs no SolidWorks files to build, so the release job builds it first.
+  if (platform.host === 'win32' && await exists('native/solidworks-dotnet')) {
+    const file = 'TrackPadCad.SolidWorks.dll';
+    const built = path.resolve('native/solidworks-dotnet/bin/Release/net48', file);
+    if (!await exists(built)) throw new Error(`Missing ${file}; run: dotnet build native/solidworks-dotnet -c Release`);
+    await copy(built, path.join(stage, 'solidworks', file));
+  }
   await notices(metadata, path.join(stage, 'licenses'));
   const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   await fs.writeFile(path.join(stage, 'VERSION.txt'), `TrackPad CAD ${version}\nCommit: ${sha}\nPlatform: ${name}\n`);

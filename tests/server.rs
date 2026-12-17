@@ -32,7 +32,18 @@ async fn inventor_frames_share_the_native_camera_contract() {
     native_frames_require_auth_and_never_replay_released_motion("/api/inventor/frame").await;
 }
 #[tokio::test]
+async fn solidworks_frames_share_the_native_camera_contract() {
+    native_frames_require_auth_and_never_replay_released_motion("/api/solidworks/frame").await;
+}
+#[tokio::test]
 async fn fusion_keeps_the_camera_when_inventor_overlaps() {
+    first_host_keeps_the_camera("/api/fusion/frame", "/api/inventor/frame").await;
+}
+#[tokio::test]
+async fn inventor_keeps_the_camera_when_solidworks_overlaps() {
+    first_host_keeps_the_camera("/api/inventor/frame", "/api/solidworks/frame").await;
+}
+async fn first_host_keeps_the_camera(first: &str, second: &str) {
     use std::sync::atomic::Ordering;
     use trackpad_cad::gesture::Motion;
     let (_dir, app) = fixture();
@@ -60,12 +71,8 @@ async fn fusion_keeps_the_camera_when_inventor_overlaps() {
             .unwrap()
     };
     app.set_enabled(true);
-    let first = routes
-        .clone()
-        .oneshot(post("/api/fusion/frame"))
-        .await
-        .unwrap();
-    assert!(json_body(first).await["camera"].is_null());
+    let opening = routes.clone().oneshot(post(first)).await.unwrap();
+    assert!(json_body(opening).await["camera"].is_null());
     app.control.contacts_down.store(true, Ordering::Release);
     app.motions
         .send(Motion {
@@ -74,14 +81,10 @@ async fn fusion_keeps_the_camera_when_inventor_overlaps() {
             ..Motion::default()
         })
         .unwrap();
-    let inventor = routes
-        .clone()
-        .oneshot(post("/api/inventor/frame"))
-        .await
-        .unwrap();
-    assert!(json_body(inventor).await["camera"].is_null());
-    let fusion = routes.oneshot(post("/api/fusion/frame")).await.unwrap();
-    let body = json_body(fusion).await;
+    let loser = routes.clone().oneshot(post(second)).await.unwrap();
+    assert!(json_body(loser).await["camera"].is_null());
+    let winner = routes.oneshot(post(first)).await.unwrap();
+    let body = json_body(winner).await;
     assert!(!body["camera"].is_null(), "{body}");
 }
 async fn native_frames_require_auth_and_never_replay_released_motion(path: &str) {
@@ -294,4 +297,42 @@ async fn changes_require_local_origin_and_token_and_persist_atomically() {
         Store::open(dir.path(), None).unwrap().settings.zoom_speed,
         1.
     );
+}
+#[tokio::test]
+async fn native_picks_are_ignored_until_manual_is_enabled() {
+    let (_dir, app) = fixture();
+    let routes = router(app.clone());
+    let session = routes
+        .clone()
+        .oneshot(request("/api/session").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let token = json_body(session).await["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.set_enabled(true);
+    let mut settings = app.settings.read().unwrap().clone();
+    assert!(settings.auto_rotation_center && !settings.show_orbit_point);
+    settings.show_orbit_point = true;
+    app.preview_settings(settings.clone()).unwrap();
+    let send = async |pick: Value| {
+        let frame = json!({"session":"abcdef0123456789abcdef0123456789","context":"doc","active":true,"pick":pick,
+            "camera":{"eye":[0,0,10],"target":[0,0,0],"up":[0,1,0],"width":20,"height":12,"perspective":false}});
+        let post = request("/api/solidworks/frame")
+            .method("POST")
+            .header("content-type", "application/json")
+            .header("origin", "http://127.0.0.1:17831")
+            .header("x-trackpad-token", &token)
+            .body(Body::from(frame.to_string()))
+            .unwrap();
+        json_body(routes.clone().oneshot(post).await.unwrap()).await["orbitPoint"].clone()
+    };
+    assert_eq!(send(json!([1., 2., 3.])).await, json!([0., 0., 0.]));
+    assert!(app.settings.read().unwrap().auto_rotation_center);
+    // The ignored pick must not surface once Manual is chosen.
+    settings.auto_rotation_center = false;
+    app.preview_settings(settings).unwrap();
+    assert_eq!(send(Value::Null).await, json!([0., 0., 0.]));
+    assert_eq!(send(json!([1., 2., 3.])).await, json!([1., 2., 3.]));
 }

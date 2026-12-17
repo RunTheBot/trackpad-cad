@@ -94,6 +94,9 @@ async fn released_double_tap_selects_surface_and_next_orbit_uses_it() {
     .await;
     assert_eq!(receive(&mut socket).await[1], "ready");
     assert!(!app.control.contacts_down.load(Ordering::Acquire));
+    let mut manual = app.settings.read().unwrap().clone();
+    manual.auto_rotation_center = false;
+    app.preview_settings(manual).unwrap();
     send(&mut page, json!({"kind":"setOrbitPoint"})).await;
     let point = json!([0.7, 0.3, 0.]);
     let mut ray_writes = 0;
@@ -145,7 +148,7 @@ async fn released_double_tap_selects_surface_and_next_orbit_uses_it() {
     assert_eq!(receive(&mut socket).await[1], "picked");
     assert!(
         !app.settings.read().unwrap().auto_rotation_center,
-        "A successful pick must show Manual mode"
+        "A pick must stay in Manual mode"
     );
     app.control.contacts_down.store(true, Ordering::Release);
     let generation = app.control.generation.fetch_add(1, Ordering::AcqRel) + 1;
@@ -430,13 +433,13 @@ async fn helper_is_notified_when_capture_becomes_ready_after_connecting() {
     .unwrap();
     let settings = receive(&mut socket).await;
     assert_eq!(settings["captureReady"], false);
-    assert_eq!(settings["showOrbitPoint"], true);
+    assert_eq!(settings["showOrbitPoint"], false);
     app.capture.lock().unwrap().status.lock().unwrap().running = true;
     assert_eq!(receive(&mut socket).await["captureReady"], true);
     let mut next = app.settings.read().unwrap().clone();
-    next.show_orbit_point = false;
+    next.show_orbit_point = true;
     app.preview_settings(next).unwrap();
-    assert_eq!(receive(&mut socket).await["showOrbitPoint"], false);
+    assert_eq!(receive(&mut socket).await["showOrbitPoint"], true);
     socket.close(None).await.unwrap();
     app.shutdown();
     server.abort();

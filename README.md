@@ -5,7 +5,7 @@
 
 TrackPad CAD is licensed under [Creative Commons Attribution–NonCommercial–ShareAlike 4.0 International (CC BY-NC-SA 4.0)](LICENSE). Third-party components retain their respective licenses; see [THIRD_PARTY.md](THIRD_PARTY.md).
 
-A Rust rewrite of TrackPad CAD, with native trackpad navigation in Onshape, Autodesk Fusion and Autodesk Inventor. One compiled application owns contact capture, gesture recognition, settings, diagnostics, and the local six-axis navigation service. Fusion uses a small Python add-in for its camera API. The Inventor add-in uses .NET 10.
+A Rust rewrite of TrackPad CAD, with native trackpad navigation in Onshape, Autodesk Fusion, Autodesk Inventor and SolidWorks. One compiled application owns contact capture, gesture recognition, settings, diagnostics, and the local six-axis navigation service. Fusion uses a small Python add-in for its camera API. The Inventor add-in uses .NET 10.
 
 **The browser is not the input device.** Rust reads individual trackpad contacts through an OS adapter. The relative angle between two contacts produces roll around the screen normal. The small browser helper connects Onshape's existing 3Dconnexion navigation client to this app and reports which canvas is active. It does not infer motion from wheel events or synthesize mouse drags.
 
@@ -47,7 +47,7 @@ The app opens a native desktop window built with [Rune](https://github.com/anoma
 | Shift + two-finger translation | Pan |
 | Pinch | Zoom |
 | Twist two fingers | Roll around the screen normal |
-| Double Control | Set the orbit point to the surface under the cursor |
+| Double Control (Manual orbit center only) | Set the orbit point to the surface under the cursor |
 
 Moving into toolbars, blurring the tab, hiding the page, losing the helper connection, or pausing navigation stops routing. The helper suppresses duplicate browser scroll/zoom only while the native app is ready and owns the active canvas. Motion settings preview immediately; **Save preferences** persists them.
 
@@ -89,7 +89,13 @@ These are implemented adapters, not a claim of end-to-end verification on hardwa
 
 ### Autodesk Inventor
 
-On Windows with Inventor 2025 or newer, open **Desktop > Inventor** in TrackPad CAD and select **Install add-in**, or run `trackpad-cad install-inventor`. Restart Inventor and open a part or assembly. If the add-in is blocked, open **Tools > Add-Ins**, clear **Block**, and tick **Loaded/Unloaded**. Controls are the same as Fusion. Inventor support is experimental. Release packages include a prebuilt add-in from `native/inventor-dotnet/prebuilt`; see [docs/inventor-addin-release.md](docs/inventor-addin-release.md) for how to rebuild it. The Windows uninstaller runs `trackpad-cad uninstall-addins`, which removes the Fusion and Inventor add-ins.
+On Windows with Inventor 2025 or newer, open **Desktop > Inventor** in TrackPad CAD and select **Install add-in**, or run `trackpad-cad install-inventor`. Restart Inventor and open a part or assembly. If the add-in is blocked, open **Tools > Add-Ins**, clear **Block**, and tick **Loaded/Unloaded**. Controls are the same as Fusion. Inventor support is experimental. Release packages include a prebuilt add-in from `native/inventor-dotnet/prebuilt`; see [docs/inventor-addin-release.md](docs/inventor-addin-release.md) for how to rebuild it. The Windows uninstaller runs `trackpad-cad uninstall-addins`, which removes the Fusion, Inventor and SolidWorks add-ins.
+
+### SolidWorks
+
+On Windows, open **Desktop > SolidWorks** in TrackPad CAD and select **Install add-in**, or run `trackpad-cad install-solidworks`. Then open a part or assembly. Controls are the same as Fusion. SolidWorks support is experimental and has been tested only with SolidWorks 2027.
+
+There is nothing to enable in SolidWorks, and no administrator rights are needed: while TrackPad CAD runs, it loads the add-in into SolidWorks a few seconds after SolidWorks starts. Run both programs normally, because a SolidWorks started as administrator is not visible to TrackPad CAD. If you unload the add-in yourself, it stays unloaded until SolidWorks restarts. Close SolidWorks before updating the add-in. Drawings, and views locked to a document camera, are left alone. The add-in writes a log to `%LOCALAPPDATA%\TrackPad CAD\SolidWorks\addin.log`.
 
 ### Autodesk Fusion
 
@@ -99,11 +105,11 @@ In TrackPad CAD, open **Fusion** and select **Install add-in**. In Fusion, open
 navigation and move the pointer over a model. Keep the desktop app running.
 See [Fusion setup and controls](fusion/README.md) for updates and command-line installation.
 
-Press and release Control twice quickly while hovering over a model surface to set the orbit point. This shortcut requires helper version 2.0.3 or later. Control shortcuts such as Copy do not count. The helper's blue orbit dot briefly shows the picked point, and appears during orbit and roll. Picking empty space keeps the previous point. The selection persists between gestures and resets when switching documents/model tabs or reconnecting the navigation client. Onshape's SDK accepts pivot visibility requests but does not draw a marker itself.
+To pick your own orbit point, first choose **Manual** as the orbit center in TrackPad CAD. Then press and release Control twice quickly while hovering over a model surface. This shortcut requires helper version 2.0.3 or later. Control shortcuts such as Copy do not count. The helper's blue orbit dot briefly shows the picked point, and appears during orbit and roll. Picking empty space keeps the previous point. The selection persists between gestures and resets when switching documents/model tabs or reconnecting the navigation client. Onshape's SDK accepts pivot visibility requests but does not draw a marker itself.
 
-Use **Motion → Show orbit point** to toggle the dot. The change previews immediately; **Save preferences** keeps it between launches. Hiding the dot leaves double-Control selection and the orbit center unchanged.
+Use **Motion → Show orbit point** to toggle the dot. It is off by default. The change previews immediately; **Save preferences** keeps it between launches. Hiding the dot leaves double-Control selection and the orbit center unchanged.
 
-**Auto** uses Onshape's own SpaceMouse pivot calculation at the start of each gesture and is on by default. Double Control picks a point and switches to **Manual**. Hold **Shift** and press/release **Control twice** to resume Auto directly in Onshape (helper 2.0.4 or later). Keep the cursor over the canvas. Picking empty space keeps the current mode and point. The desktop app also has Auto/Manual buttons. Manual mode uses the model center until a point is picked. The center stays fixed within each gesture for smooth motion.
+**Auto** uses Onshape's own SpaceMouse pivot calculation at the start of each gesture and is on by default. Double Control does nothing in Auto; choose **Manual** in the desktop app to enable it. Hold **Shift** and press/release **Control twice** to resume Auto directly in Onshape (helper 2.0.4 or later). Keep the cursor over the canvas. Picking empty space keeps the current point. Manual mode uses the model center until a point is picked. The center stays fixed within each gesture for smooth motion.
 
 ## Settings and migration
 
@@ -118,6 +124,8 @@ cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
 cargo test --all-targets
 node --test tests/helper.test.cjs
+dotnet run --project tests/solidworks-addin          # Windows
+dotnet build native/solidworks-dotnet -c Release     # Windows; SolidWorks not required
 cargo run -- replay examples/roll.jsonl
 cargo run -- ui-preview target/ui-motion.png --tree target/ui-motion.json
 cargo run -- ui-preview target/ui-roll.png --page roll

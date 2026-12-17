@@ -40,6 +40,7 @@ pub struct App {
     pub motions: broadcast::Sender<Motion>,
     pub fusion: Mutex<crate::fusion::Bridge>,
     pub inventor: Mutex<crate::fusion::Bridge>,
+    pub solidworks: Mutex<crate::fusion::Bridge>,
     pages: Mutex<HashMap<String, Page>>,
     settings_changed: watch::Sender<u64>,
     pub last_motion: Mutex<Motion>,
@@ -66,6 +67,7 @@ impl App {
         let (motions, _) = broadcast::channel(64);
         let fusion = Mutex::new(crate::fusion::Bridge::new(&motions));
         let inventor = Mutex::new(crate::fusion::Bridge::new(&motions));
+        let solidworks = Mutex::new(crate::fusion::Bridge::new(&motions));
         let capture = Capture::start(settings.linux_device.clone(), motions.clone(), no_capture);
         let control = capture.control.clone();
         control
@@ -93,6 +95,7 @@ impl App {
             motions,
             fusion,
             inventor,
+            solidworks,
             pages: Mutex::new(HashMap::new()),
             settings_changed,
             last_motion: Mutex::new(Motion::default()),
@@ -103,21 +106,16 @@ impl App {
         })
     }
     fn refresh(&self) {
-        let fusion = self.fusion.lock().unwrap();
-        let inventor = self.inventor.lock().unwrap();
+        // Only one native CAD host can own the pointer; the first in this order wins a tie.
+        let native = NativeHost::ALL.into_iter().find_map(|host| {
+            let bridge = host.bridge(self).lock().unwrap();
+            bridge.active().then_some(bridge.shift)
+        });
         let settings = self.settings.read().unwrap();
         let pages = self.pages.lock().unwrap();
         let active = pages
             .values()
             .find(|p| p.active && p.sdk && settings.allows_url(&p.url));
-        // Only one native CAD host can own the pointer; Fusion wins a tie.
-        let native = if fusion.active() {
-            Some(fusion.shift)
-        } else if inventor.active() {
-            Some(inventor.shift)
-        } else {
-            None
-        };
         self.control.fusion_scroll.store(
             native.is_some() && self.enabled.load(Ordering::Acquire),
             Ordering::Release,
@@ -132,7 +130,7 @@ impl App {
         );
     }
     pub fn allowed(&self, tab: &str) -> bool {
-        if self.fusion.lock().unwrap().active() || self.inventor.lock().unwrap().active() {
+        if NativeHost::ALL.iter().any(|host| host.active(self)) {
             return false;
         }
         let settings = self.settings.read().unwrap();
@@ -281,6 +279,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/capture/retry", post(retry))
         .route("/api/fusion/frame", post(fusion_frame))
         .route("/api/inventor/frame", post(inventor_frame))
+        .route("/api/solidworks/frame", post(solidworks_frame))
         // Compatibility discovery values. The helper redirects the resulting driver socket.
         .route(
             "/3dconnexion/nlproxy",
@@ -306,8 +305,9 @@ async fn status(State(app): State<Arc<App>>) -> Json<Value> {
     let tabs = app.connected_tabs();
     let fusion_connected = app.fusion.lock().unwrap().connected();
     let inventor_connected = app.inventor.lock().unwrap().connected();
+    let solidworks_connected = app.solidworks.lock().unwrap().connected();
     Json(
-        json!({"platform":std::env::consts::OS,"enabled":app.enabled.load(Ordering::Acquire),"routing":app.control.active.load(Ordering::Acquire),"settings":settings,"settingsPath":settings_path,"importedLegacy":imported,"capture":capture,"connectedTabs":tabs,"fusionConnected":fusion_connected,"inventorConnected":inventor_connected,"lastMotion":*app.last_motion.lock().unwrap()}),
+        json!({"platform":std::env::consts::OS,"enabled":app.enabled.load(Ordering::Acquire),"routing":app.control.active.load(Ordering::Acquire),"settings":settings,"settingsPath":settings_path,"importedLegacy":imported,"capture":capture,"connectedTabs":tabs,"fusionConnected":fusion_connected,"inventorConnected":inventor_connected,"solidworksConnected":solidworks_connected,"lastMotion":*app.last_motion.lock().unwrap()}),
     )
 }
 async fn settings(State(app): State<Arc<App>>, Json(settings): Json<Settings>) -> Response {
@@ -337,46 +337,72 @@ async fn retry(State(app): State<Arc<App>>) -> Response {
         Err(e) => bad(e.into()),
     }
 }
-fn bridge(app: &App, inventor: bool) -> &Mutex<crate::fusion::Bridge> {
-    if inventor { &app.inventor } else { &app.fusion }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NativeHost {
+    Fusion,
+    Inventor,
+    SolidWorks,
+}
+impl NativeHost {
+    /// In order of precedence when two hosts claim the pointer during a lease overlap.
+    const ALL: [Self; 3] = [Self::Fusion, Self::Inventor, Self::SolidWorks];
+    fn bridge(self, app: &App) -> &Mutex<crate::fusion::Bridge> {
+        match self {
+            Self::Fusion => &app.fusion,
+            Self::Inventor => &app.inventor,
+            Self::SolidWorks => &app.solidworks,
+        }
+    }
+    fn active(self, app: &App) -> bool {
+        self.bridge(app).lock().unwrap().active()
+    }
 }
 async fn fusion_frame(
     State(app): State<Arc<App>>,
     Json(frame): Json<crate::fusion::Frame>,
 ) -> Response {
-    native_frame(app, frame, false)
+    native_frame(app, frame, NativeHost::Fusion)
 }
 async fn inventor_frame(
     State(app): State<Arc<App>>,
     Json(frame): Json<crate::fusion::Frame>,
 ) -> Response {
-    native_frame(app, frame, true)
+    native_frame(app, frame, NativeHost::Inventor)
 }
-fn native_frame(app: Arc<App>, frame: crate::fusion::Frame, inventor: bool) -> Response {
+async fn solidworks_frame(
+    State(app): State<Arc<App>>,
+    Json(frame): Json<crate::fusion::Frame>,
+) -> Response {
+    native_frame(app, frame, NativeHost::SolidWorks)
+}
+fn native_frame(app: Arc<App>, mut frame: crate::fusion::Frame, host: NativeHost) -> Response {
     if let Err(error) = frame.validate() {
         return bad(error);
     }
-    bridge(&app, inventor).lock().unwrap().update(&frame);
-    // Fusion owns the pointer during a lease overlap. The other host still
-    // drains its queued motion below but cannot move a camera or edit settings.
-    let owner = !(inventor && app.fusion.lock().unwrap().active());
+    // Picking a point is opt-in: it does nothing until Manual is chosen in settings.
+    if app.settings.read().unwrap().auto_rotation_center {
+        frame.pick = None;
+    }
+    host.bridge(&app).lock().unwrap().update(&frame);
+    // An earlier host owns the pointer during a lease overlap. The others still
+    // drain their queued motion below but cannot move a camera or edit settings.
+    let owner = !NativeHost::ALL
+        .into_iter()
+        .take_while(|other| *other != host)
+        .any(|other| other.active(&app));
     if owner && frame.active && frame.toggle {
         app.enabled.fetch_xor(true, Ordering::AcqRel);
         app.changed();
     }
-    if owner
-        && frame.active
-        && app.enabled.load(Ordering::Acquire)
-        && (frame.pick.is_some() || frame.resume_auto)
-    {
-        app.settings.write().unwrap().auto_rotation_center = frame.resume_auto;
+    if owner && frame.active && app.enabled.load(Ordering::Acquire) && frame.resume_auto {
+        app.settings.write().unwrap().auto_rotation_center = true;
         app.changed();
     }
     app.refresh();
     let settings = app.settings.read().unwrap().clone();
     let allowed = owner && frame.active && app.enabled.load(Ordering::Acquire);
     let (camera, orbit_point) = {
-        let mut bridge = bridge(&app, inventor).lock().unwrap();
+        let mut bridge = host.bridge(&app).lock().unwrap();
         let camera = bridge.camera(&frame, &settings, &app.control, allowed);
         (camera, bridge.orbit_point(&frame, &settings))
     };
@@ -458,7 +484,7 @@ async fn page_connection(app: Arc<App>, tab: String, mut socket: WebSocket) {
                     let Ok(value)=serde_json::from_str::<Value>(&text)else{break};
                     if value.get("kind").and_then(Value::as_str)==Some("toggle") {app.enabled.fetch_xor(true,Ordering::AcqRel);app.changed();}
                     else if value.get("kind").and_then(Value::as_str)==Some("setOrbitPoint") {
-                        if app.allowed(&tab) {
+                        if app.allowed(&tab)&&!app.settings.read().unwrap().auto_rotation_center {
                             let _=app.motions.send(Motion {set_orbit_point:true,generation:app.control.generation.load(Ordering::Acquire),..Motion::default()});
                         }
                     }
@@ -529,15 +555,6 @@ async fn driver_connection(app: Arc<App>, tab: String, socket: WebSocket) {
             _=changes.changed()=>{protocol.configure(&app.settings.read().unwrap());synchronize_source(&app,&tab,&mut protocol)},
             _=watchdog.tick()=>{let mut outgoing=synchronize_source(&app,&tab,&mut protocol);outgoing.extend(protocol.expire());outgoing}
         };
-        if protocol.take_manual_pivot_selected() {
-            let changed = {
-                let mut settings = app.settings.write().unwrap();
-                std::mem::replace(&mut settings.auto_rotation_center, false)
-            };
-            if changed {
-                app.changed();
-            }
-        }
         let prepared_generation = protocol.source_generation();
         let picking_pivot = protocol.picking_pivot();
         // Cleanup may need its own transaction to redraw a hidden pivot. Permit
@@ -610,6 +627,7 @@ pub async fn serve(app: Arc<App>) -> Result<()> {
             lease_app.refresh();
         }
     });
+    let solidworks_loader = tokio::spawn(crate::solidworks::watch(app.clone()));
     let result = axum::serve(listener, router(app))
         .with_graceful_shutdown(async move {
             if !*shutdown.borrow() {
@@ -619,5 +637,6 @@ pub async fn serve(app: Arc<App>) -> Result<()> {
         })
         .await;
     lease_watchdog.abort();
+    solidworks_loader.abort();
     result.map_err(Into::into)
 }

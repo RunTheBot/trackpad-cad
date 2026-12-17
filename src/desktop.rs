@@ -12,6 +12,7 @@ use std::{
 enum DesktopApp {
     Fusion,
     Inventor,
+    SolidWorks,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -30,6 +31,7 @@ struct Status {
     tabs: usize,
     fusion_connected: bool,
     inventor_connected: bool,
+    solidworks_connected: bool,
     device: String,
     samples: u64,
     capture_ready: bool,
@@ -45,6 +47,7 @@ impl Status {
             tabs: app.connected_tabs(),
             fusion_connected: app.fusion.lock().unwrap().connected(),
             inventor_connected: app.inventor.lock().unwrap().connected(),
+            solidworks_connected: app.solidworks.lock().unwrap().connected(),
             device: capture.device,
             samples: capture.samples,
             capture_ready: capture.running,
@@ -66,6 +69,7 @@ mod fusion_setup;
 mod glass;
 mod inventor_setup;
 mod liquid;
+mod solidworks_setup;
 
 struct Desktop {
     #[cfg(windows)]
@@ -82,6 +86,7 @@ struct Desktop {
     desktop_app: DesktopApp,
     fusion_setup: fusion_setup::Setup,
     inventor_setup: inventor_setup::Setup,
+    solidworks_setup: solidworks_setup::Setup,
     motion_gesture: Gesture,
     message: String,
     error: bool,
@@ -107,6 +112,7 @@ impl Desktop {
             desktop_app: DesktopApp::Fusion,
             fusion_setup: fusion_setup::Setup::default(),
             inventor_setup: inventor_setup::Setup::default(),
+            solidworks_setup: solidworks_setup::Setup::default(),
             motion_gesture: Gesture::Orbit,
             message: String::new(),
             error: false,
@@ -326,7 +332,8 @@ mod symbols {
 
 fn section(key: &'static str, k: &Kit) -> El {
     let mark = match key {
-        "connection" | "advanced-settings" | "fusion-setup" | "inventor-setup" => liquid::INSPECTOR,
+        "connection" | "advanced-settings" | "fusion-setup" | "inventor-setup"
+        | "solidworks-setup" => liquid::INSPECTOR,
         _ => liquid::DETAILS,
     };
     panel(k, mark).key(key).w_full().px(20.).py(20.).gap(16.)
@@ -577,6 +584,17 @@ fn orbit_center_controls(s: &Desktop, k: &Kit) -> El {
                         .grow(1.)
                         .key("manual-rotation-center"),
                 ),
+        )
+        .child(
+            muted(
+                if s.settings.auto_rotation_center {
+                    "Orbits around what is in view."
+                } else {
+                    "Tap Control twice over the model to pick the orbit point."
+                },
+                k,
+            )
+            .w_full(),
         )
         .child(
             switch_row(
@@ -831,6 +849,28 @@ fn connection_page(s: &Desktop, k: &Kit) -> El {
             k,
         ))
         .child(setting_row(
+            "SolidWorks",
+            row()
+                .center_y()
+                .gap(12.)
+                .child(muted(
+                    if status.solidworks_connected {
+                        "Connected"
+                    } else {
+                        "Not connected"
+                    },
+                    k,
+                ))
+                .child(
+                    Button::new("Set up SolidWorks")
+                        .variant(ButtonVariant::Neutral)
+                        .on_press(Desktop::open_solidworks)
+                        .build(k)
+                        .key("setup-solidworks"),
+                ),
+            k,
+        ))
+        .child(setting_row(
             "Contact samples",
             muted(status.samples.to_string(), k),
             k,
@@ -1028,7 +1068,11 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
         ("Paused", k.c.text_muted)
     } else if !s.status.capture_ready {
         ("No trackpad", k.c.warning.fg)
-    } else if s.status.tabs == 0 && !s.status.fusion_connected && !s.status.inventor_connected {
+    } else if s.status.tabs == 0
+        && !s.status.fusion_connected
+        && !s.status.inventor_connected
+        && !s.status.solidworks_connected
+    {
         ("No CAD connected", k.c.warning.fg)
     } else if s.status.routing {
         ("Navigating", k.c.success.fg)
@@ -1118,11 +1162,11 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
         Page::Roll => ("Roll", gesture_instruction(Gesture::Roll)),
         Page::Connection => (
             "Connection",
-            "Check your trackpad, Onshape, Fusion and Inventor connections.",
+            "Check your trackpad, Onshape and desktop CAD connections.",
         ),
         Page::Desktop => (
             "Desktop apps",
-            "Use your trackpad to orbit, pan, zoom and roll in Autodesk Fusion and Inventor.",
+            "Use your trackpad to orbit, pan, zoom and roll in Fusion, Inventor and SolidWorks.",
         ),
         Page::Advanced => ("Settings", "Adjust navigation across all gestures."),
     };
@@ -1134,6 +1178,7 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
             for (name, app) in [
                 ("Fusion", DesktopApp::Fusion),
                 ("Inventor", DesktopApp::Inventor),
+                ("SolidWorks", DesktopApp::SolidWorks),
             ] {
                 switch = switch.child(
                     Button::new(name)
@@ -1147,6 +1192,7 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
                         .key(match app {
                             DesktopApp::Fusion => "app-Fusion",
                             DesktopApp::Inventor => "app-Inventor",
+                            DesktopApp::SolidWorks => "app-SolidWorks",
                         }),
                 );
             }
@@ -1157,6 +1203,7 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
                 .child(match s.desktop_app {
                     DesktopApp::Fusion => fusion_setup::page(s, &k),
                     DesktopApp::Inventor => inventor_setup::page(s, &k),
+                    DesktopApp::SolidWorks => solidworks_setup::page(s, &k),
                 })
         }
         Page::Advanced => advanced_page(s, &k),
@@ -1233,7 +1280,7 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
                                 .continuous_corners()
                                 .key("toggle-navigation")
                                 .help(format!(
-                                    "{} toggles navigation in Onshape, Fusion or Inventor",
+                                    "{} toggles navigation in any connected CAD app",
                                     s.settings.toggle_key
                                 )),
                         ),
@@ -1401,6 +1448,10 @@ pub fn preview(app: Arc<App>, args: Vec<String>, size: (f32, f32)) -> anyhow::Re
     state.inventor_setup.directory = Some(settings_path.with_file_name("inventor-files"));
     state.inventor_setup.manifest_dirs =
         Some(vec![settings_path.with_file_name("inventor-addins")]);
+    state.solidworks_setup.target = Some(crate::solidworks::Target {
+        directory: settings_path.with_file_name("solidworks-files"),
+        class_key: r"Software\TrackPad CAD Preview\SolidWorks".into(),
+    });
     if args.is_empty() {
         return settings_window(&state)
             .init(move || state)
@@ -1421,6 +1472,7 @@ impl Desktop {
         let app = self.desktop_app;
         self.open_fusion();
         self.open_inventor();
+        self.open_solidworks();
         self.desktop_app = app;
     }
 }
@@ -1605,6 +1657,58 @@ mod tests {
         assert!(rt.state.status.inventor_connected);
         assert!(!root.exists());
     }
+    #[cfg(windows)]
+    #[test]
+    fn solidworks_setup_installs_repairs_and_respects_a_live_session() {
+        use crate::solidworks::{Installation, Target, TestKey, installation};
+        let (dir, mut rt) = runtime();
+        let key = TestKey::new();
+        let target = Target {
+            directory: dir.path().join("solidworks-files"),
+            class_key: key.0.clone(),
+        };
+        let payload = dir.path().join("payload");
+        let dll = target.directory.join("TrackPadCad.SolidWorks.dll");
+        std::fs::create_dir_all(&payload).unwrap();
+        std::fs::write(payload.join("TrackPadCad.SolidWorks.dll"), "new").unwrap();
+        rt.state.solidworks_setup.target = Some(target.clone());
+        rt.state.solidworks_setup.payload = Some(payload.clone());
+        press(&mut rt, "tab-Connection");
+        press(&mut rt, "setup-solidworks");
+        press(&mut rt, "install-solidworks");
+        assert_eq!(
+            installation(&target, &payload).unwrap(),
+            Installation::Current
+        );
+        // The first press only reports a change made behind the page's back.
+        std::fs::write(&dll, "old").unwrap();
+        press(&mut rt, "install-solidworks");
+        assert_eq!(std::fs::read(&dll).unwrap(), b"old");
+        press(&mut rt, "install-solidworks");
+        assert_eq!(std::fs::read(&dll).unwrap(), b"new");
+        std::fs::write(&dll, "old").unwrap();
+        press(&mut rt, "install-solidworks");
+        rt.state
+            .app
+            .solidworks
+            .lock()
+            .unwrap()
+            .update(&crate::fusion::Frame {
+                session: "a".repeat(32),
+                context: "doc".into(),
+                active: false,
+                shift: false,
+                toggle: false,
+                resume_auto: false,
+                camera: None,
+                pick: None,
+                center_checked: false,
+                center: None,
+            });
+        press(&mut rt, "install-solidworks");
+        assert!(rt.state.status.solidworks_connected);
+        assert_eq!(std::fs::read(&dll).unwrap(), b"old");
+    }
     #[test]
     fn settings_window_has_one_logical_size() {
         let options = window_options();
@@ -1672,23 +1776,23 @@ mod tests {
     #[test]
     fn orbit_point_visibility_previews_saves_and_resets_without_changing_navigation() {
         let (dir, mut rt) = runtime();
-        assert!(rt.state.settings.show_orbit_point);
+        assert!(!rt.state.settings.show_orbit_point);
         press(&mut rt, "manual-rotation-center");
         assert!(!rt.state.settings.auto_rotation_center);
         assert!(!rt.state.app.settings.read().unwrap().auto_rotation_center);
         press(&mut rt, "show-orbit-point");
-        assert!(!rt.state.settings.show_orbit_point);
-        assert!(!rt.state.app.settings.read().unwrap().show_orbit_point);
+        assert!(rt.state.settings.show_orbit_point);
+        assert!(rt.state.app.settings.read().unwrap().show_orbit_point);
         assert_eq!(rt.state.settings.orbit_speed, 3.);
         press(&mut rt, "save-preferences");
         assert!(
-            !Store::open(dir.path(), None)
+            Store::open(dir.path(), None)
                 .unwrap()
                 .settings
                 .show_orbit_point
         );
         press(&mut rt, "reset-motion");
-        assert!(rt.state.settings.show_orbit_point);
+        assert!(!rt.state.settings.show_orbit_point);
         assert!(rt.state.settings.auto_rotation_center);
     }
     #[test]

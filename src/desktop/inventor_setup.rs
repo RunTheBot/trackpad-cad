@@ -66,7 +66,7 @@ impl Desktop {
     }
 }
 
-fn step(k: &Kit, number: &str, title: &'static str, detail: &str, done: bool) -> El {
+pub(super) fn step(k: &Kit, number: &str, title: &'static str, detail: &str, done: bool) -> El {
     let tint = if done {
         k.c.success.fg
     } else {

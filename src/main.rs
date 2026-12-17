@@ -11,7 +11,7 @@ use trackpad_cad::{
 #[derive(Parser)]
 #[command(
     version,
-    about = "Native six-axis trackpad navigation for Onshape, Fusion and Inventor"
+    about = "Native six-axis trackpad navigation for Onshape, Fusion, Inventor and SolidWorks"
 )]
 struct Args {
     #[command(subcommand)]
@@ -39,7 +39,9 @@ enum Command {
     },
     /// Install the bundled Inventor add-in for the current user.
     InstallInventor,
-    /// Remove the Fusion and Inventor add-ins installed for the current user. Used by the uninstaller.
+    /// Install the bundled SolidWorks add-in for the current user.
+    InstallSolidworks,
+    /// Remove the Fusion, Inventor and SolidWorks add-ins installed for the current user. Used by the uninstaller.
     UninstallAddins,
     /// Replay JSONL contact samples without opening input devices or sending camera motion.
     Replay { file: PathBuf },
@@ -82,6 +84,19 @@ fn main() -> Result<()> {
         );
         return Ok(());
     }
+    if let Some(Command::InstallSolidworks) = &args.command {
+        let target = trackpad_cad::solidworks::Target::current_user()?;
+        trackpad_cad::solidworks::install(
+            &target,
+            &trackpad_cad::solidworks::payload_directory()?,
+        )?;
+        println!(
+            "Installed SolidWorks add-in: {}",
+            target.directory.display()
+        );
+        println!("Keep TrackPad CAD running. It loads the add-in whenever SolidWorks is open.");
+        return Ok(());
+    }
     if let Some(Command::UninstallAddins) = &args.command {
         // Best effort: an uninstaller must finish even when an add-in is locked or was never installed.
         match trackpad_cad::fusion::uninstall(None) {
@@ -93,6 +108,13 @@ fn main() -> Result<()> {
             Ok(true) => println!("Removed the Inventor add-in."),
             Ok(false) => {}
             Err(e) => eprintln!("Inventor add-in: {e:#}"),
+        }
+        match trackpad_cad::solidworks::Target::current_user()
+            .and_then(|target| trackpad_cad::solidworks::uninstall(&target))
+        {
+            Ok(true) => println!("Removed the SolidWorks add-in."),
+            Ok(false) => {}
+            Err(e) => eprintln!("SolidWorks add-in: {e:#}"),
         }
         if let Some(data) = dirs::data_local_dir() {
             let _ = std::fs::remove_dir_all(data.join("TrackPad CAD").join("fusion"));

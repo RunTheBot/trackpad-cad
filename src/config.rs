@@ -41,7 +41,7 @@ impl Default for Settings {
             roll_filter_strength: 0.1,
             invert_orbit: false,
             invert_pan: false,
-            show_orbit_point: true,
+            show_orbit_point: false,
             auto_rotation_center: true,
             start_enabled: false,
             toggle_key: "F8".into(),

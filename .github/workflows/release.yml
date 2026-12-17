@@ -134,6 +134,14 @@ jobs:
         run: cargo update --workspace
       - name: Build optimized executable
         run: cargo build --locked --release --target '${{ matrix.target }}'
+      - name: Test and build SolidWorks add-in
+        if: runner.os == 'Windows'
+        run: |
+          # Older release tags predate this add-in.
+          if [[ -d native/solidworks-dotnet ]]; then
+            dotnet run --project tests/solidworks-addin
+            dotnet build native/solidworks-dotnet -c Release -p:Version="${RELEASE_TAG#v}"
+          fi
       - name: Verify executable and package it
         env:
           RELEASE_PLATFORM: ${{ matrix.platform }}

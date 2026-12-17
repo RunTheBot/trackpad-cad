@@ -68,6 +68,9 @@ jobs:
         with:
           workspaces: source -> target
           shared-key: native-${{ matrix.target }}
+      - name: Test and build SolidWorks add-in
+        if: runner.os == 'Windows'
+        run: dotnet run --project tests/solidworks-addin && dotnet build native/solidworks-dotnet -c Release
       - run: cargo clippy --locked --all-targets --target ${{ matrix.target }} -- -D warnings
       - run: cargo test --locked --all-targets --target ${{ matrix.target }}
       - run: cargo run --locked --target ${{ matrix.target }} -- ui-preview target/ui-motion.png --tree target/ui-motion.json
