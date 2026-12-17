@@ -430,9 +430,9 @@ mod host {
 }
 
 /// An isolated registry key for tests, removed on drop.
-#[cfg(test)]
+#[cfg(all(test, windows))]
 pub(crate) struct TestKey(pub String);
-#[cfg(test)]
+#[cfg(all(test, windows))]
 impl TestKey {
     pub fn new() -> Self {
         Self(format!(
@@ -441,10 +441,9 @@ impl TestKey {
         ))
     }
 }
-#[cfg(test)]
+#[cfg(all(test, windows))]
 impl Drop for TestKey {
     fn drop(&mut self) {
-        #[cfg(windows)]
         let _ = windows_registry::CURRENT_USER.remove_tree(&self.0);
     }
 }
