@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Addin Type="Standard">
+	<ClassId>{6F1D0C3E-5B7A-4E0B-9C2D-7A41E9B3D582}</ClassId>
+	<ClientId>{6F1D0C3E-5B7A-4E0B-9C2D-7A41E9B3D582}</ClientId>
+	<DisplayName>TrackPad CAD</DisplayName>
+	<Description>Native multitouch trackpad navigation</Description>
+	<OSType>Win64</OSType>
+	<LoadAutomatically>1</LoadAutomatically>
+	<UserUnloadable>1</UserUnloadable>
+	<Hidden>0</Hidden>
+	<SupportedSoftwareVersionGreaterThan>28..</SupportedSoftwareVersionGreaterThan>
+	<DataVersion>1</DataVersion>
+	<UserInterfaceVersion>1</UserInterfaceVersion>
+	<Assembly>trackpad_cad_inventor.dll</Assembly>
+</Addin>

@@ -25,6 +25,66 @@ async fn json_body(response: axum::response::Response) -> Value {
 }
 #[tokio::test]
 async fn fusion_frames_require_auth_and_never_replay_released_motion() {
+    native_frames_require_auth_and_never_replay_released_motion("/api/fusion/frame").await;
+}
+#[tokio::test]
+async fn inventor_frames_share_the_native_camera_contract() {
+    native_frames_require_auth_and_never_replay_released_motion("/api/inventor/frame").await;
+}
+#[tokio::test]
+async fn fusion_keeps_the_camera_when_inventor_overlaps() {
+    use std::sync::atomic::Ordering;
+    use trackpad_cad::gesture::Motion;
+    let (_dir, app) = fixture();
+    let routes = router(app.clone());
+    let token = json_body(
+        routes
+            .clone()
+            .oneshot(request("/api/session").body(Body::empty()).unwrap())
+            .await
+            .unwrap(),
+    )
+    .await["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let frame = json!({"session":"abcdef0123456789abcdef0123456789","context":"doc","active":true,"shift":false,"toggle":false,"resumeAuto":false,"pick":null,
+        "camera":{"eye":[0,0,10],"target":[0,0,0],"up":[0,1,0],"width":20,"height":12,"perspective":false}});
+    let post = |path: &str| {
+        request(path)
+            .method("POST")
+            .header("content-type", "application/json")
+            .header("origin", "http://127.0.0.1:17831")
+            .header("x-trackpad-token", &token)
+            .body(Body::from(frame.to_string()))
+            .unwrap()
+    };
+    app.set_enabled(true);
+    let first = routes
+        .clone()
+        .oneshot(post("/api/fusion/frame"))
+        .await
+        .unwrap();
+    assert!(json_body(first).await["camera"].is_null());
+    app.control.contacts_down.store(true, Ordering::Release);
+    app.motions
+        .send(Motion {
+            orbit_y: 0.1,
+            generation: app.control.generation.load(Ordering::Acquire),
+            ..Motion::default()
+        })
+        .unwrap();
+    let inventor = routes
+        .clone()
+        .oneshot(post("/api/inventor/frame"))
+        .await
+        .unwrap();
+    assert!(json_body(inventor).await["camera"].is_null());
+    let fusion = routes.oneshot(post("/api/fusion/frame")).await.unwrap();
+    let body = json_body(fusion).await;
+    assert!(!body["camera"].is_null(), "{body}");
+}
+async fn native_frames_require_auth_and_never_replay_released_motion(path: &str) {
     use std::sync::atomic::Ordering;
     use trackpad_cad::gesture::Motion;
     let (_dir, app) = fixture();
@@ -41,7 +101,7 @@ async fn fusion_frames_require_auth_and_never_replay_released_motion() {
     let frame = json!({"session":"abcdef0123456789abcdef0123456789","context":"part1","active":true,"shift":false,"toggle":false,"resumeAuto":false,"pick":null,
         "camera":{"eye":[0,0,10],"target":[0,0,0],"up":[0,1,0],"width":20,"height":12,"perspective":false}});
     let post = |value: &Value, authenticated: bool| {
-        let builder = request("/api/fusion/frame")
+        let builder = request(path)
             .method("POST")
             .header("content-type", "application/json");
         let builder = if authenticated {

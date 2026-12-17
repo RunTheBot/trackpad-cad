@@ -112,6 +112,11 @@ pub struct Frame {
     pub resume_auto: bool,
     pub camera: Option<Camera>,
     pub pick: Option<[f64; 3]>,
+    /// Set when the host ray-cast at the viewport center this frame; `center` is the hit or None for a miss.
+    #[serde(default)]
+    pub center_checked: bool,
+    #[serde(default)]
+    pub center: Option<[f64; 3]>,
 }
 impl Frame {
     pub fn validate(&self) -> Result<()> {
@@ -137,6 +142,13 @@ impl Frame {
                 .all(|n| n.is_finite() && n.abs() < 1e15),
             "Invalid Fusion orbit point."
         );
+        ensure!(
+            self.center
+                .iter()
+                .flatten()
+                .all(|n| n.is_finite() && n.abs() < 1e15),
+            "Invalid Fusion center point."
+        );
         Ok(())
     }
 }
@@ -150,6 +162,7 @@ pub struct Bridge {
     pub shift: bool,
     pivot: Option<[f64; 3]>,
     gesture_pivot: Option<[f64; 3]>,
+    center: Option<[f64; 3]>,
     generation: u64,
 }
 impl Bridge {
@@ -163,6 +176,7 @@ impl Bridge {
             shift: false,
             pivot: None,
             gesture_pivot: None,
+            center: None,
             generation: 0,
         }
     }
@@ -174,6 +188,12 @@ impl Bridge {
     }
     pub fn update(&mut self, frame: &Frame) {
         let changed = self.session != frame.session || self.context != frame.context;
+        if changed || !frame.active {
+            self.center = None;
+        }
+        if frame.active && frame.center_checked {
+            self.center = frame.center;
+        }
         if changed {
             self.pivot = None;
             self.gesture_pivot = None;
@@ -199,6 +219,21 @@ impl Bridge {
                 self.gesture_pivot = None;
             }
         }
+    }
+    fn resting_pivot(&self, target: [f64; 3], settings: &Settings) -> [f64; 3] {
+        if settings.auto_rotation_center {
+            self.center.unwrap_or(target)
+        } else {
+            self.pivot.unwrap_or(target)
+        }
+    }
+    /// Point the next orbit gesture turns around, for the on-screen dot.
+    pub fn orbit_point(&self, frame: &Frame, settings: &Settings) -> Option<[f64; 3]> {
+        let target = frame.camera.as_ref()?.target;
+        Some(
+            self.gesture_pivot
+                .unwrap_or_else(|| self.resting_pivot(target, settings)),
+        )
     }
     pub fn camera(
         &mut self,
@@ -236,13 +271,8 @@ impl Bridge {
         if pending.is_zero() {
             return Ok(None);
         }
-        let pivot = *self
-            .gesture_pivot
-            .get_or_insert(if settings.auto_rotation_center {
-                camera.target
-            } else {
-                self.pivot.unwrap_or(camera.target)
-            });
+        let resting = self.resting_pivot(camera.target, settings);
+        let pivot = *self.gesture_pivot.get_or_insert(resting);
         let camera = camera.apply(pending, settings, pivot)?;
         if !control.contacts_down.load(Ordering::Acquire)
             || control.generation.load(Ordering::Acquire) != generation
@@ -425,6 +455,8 @@ mod tests {
             resume_auto: false,
             camera: Some(camera()),
             pick: None,
+            center_checked: false,
+            center: None,
         };
         bridge.update(&frame);
         tx.send(Motion {
@@ -459,6 +491,45 @@ mod tests {
         );
         bridge.seen = Some(Instant::now() - LEASE);
         assert!(!bridge.active());
+    }
+    #[test]
+    fn auto_pivot_follows_the_center_hit_and_falls_back_to_the_target() {
+        let (tx, _) = broadcast::channel(64);
+        let mut bridge = Bridge::new(&tx);
+        let mut frame = Frame {
+            session: "a".repeat(32),
+            context: "doc".into(),
+            active: true,
+            shift: false,
+            toggle: false,
+            resume_auto: false,
+            camera: Some(camera()),
+            pick: None,
+            center_checked: true,
+            center: Some([1., 2., 3.]),
+        };
+        let auto = Settings {
+            auto_rotation_center: true,
+            ..Settings::default()
+        };
+        let manual = Settings {
+            auto_rotation_center: false,
+            ..Settings::default()
+        };
+        let target = frame.camera.as_ref().unwrap().target;
+        bridge.update(&frame);
+        assert_eq!(bridge.orbit_point(&frame, &auto), Some([1., 2., 3.]));
+        assert_eq!(bridge.orbit_point(&frame, &manual), Some(target));
+        frame.center = None;
+        bridge.update(&frame);
+        assert_eq!(bridge.orbit_point(&frame, &auto), Some(target));
+        frame.center = Some([1., 2., 3.]);
+        bridge.update(&frame);
+        frame.active = false;
+        frame.center_checked = false;
+        bridge.update(&frame);
+        frame.active = true;
+        assert_eq!(bridge.orbit_point(&frame, &auto), Some(target));
     }
     #[test]
     fn installer_embeds_a_complete_addin() {

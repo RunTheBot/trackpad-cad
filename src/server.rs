@@ -39,6 +39,7 @@ pub struct App {
     pub control: Arc<Control>,
     pub motions: broadcast::Sender<Motion>,
     pub fusion: Mutex<crate::fusion::Bridge>,
+    pub inventor: Mutex<crate::fusion::Bridge>,
     pages: Mutex<HashMap<String, Page>>,
     settings_changed: watch::Sender<u64>,
     pub last_motion: Mutex<Motion>,
@@ -64,6 +65,7 @@ impl App {
         let settings = store.settings.clone();
         let (motions, _) = broadcast::channel(64);
         let fusion = Mutex::new(crate::fusion::Bridge::new(&motions));
+        let inventor = Mutex::new(crate::fusion::Bridge::new(&motions));
         let capture = Capture::start(settings.linux_device.clone(), motions.clone(), no_capture);
         let control = capture.control.clone();
         control
@@ -90,6 +92,7 @@ impl App {
             control,
             motions,
             fusion,
+            inventor,
             pages: Mutex::new(HashMap::new()),
             settings_changed,
             last_motion: Mutex::new(Motion::default()),
@@ -101,30 +104,35 @@ impl App {
     }
     fn refresh(&self) {
         let fusion = self.fusion.lock().unwrap();
+        let inventor = self.inventor.lock().unwrap();
         let settings = self.settings.read().unwrap();
         let pages = self.pages.lock().unwrap();
         let active = pages
             .values()
             .find(|p| p.active && p.sdk && settings.allows_url(&p.url));
+        // Only one native CAD host can own the pointer; Fusion wins a tie.
+        let native = if fusion.active() {
+            Some(fusion.shift)
+        } else if inventor.active() {
+            Some(inventor.shift)
+        } else {
+            None
+        };
         self.control.fusion_scroll.store(
-            fusion.active() && self.enabled.load(Ordering::Acquire),
+            native.is_some() && self.enabled.load(Ordering::Acquire),
             Ordering::Release,
         );
         self.control.shift.store(
-            if fusion.active() {
-                fusion.shift
-            } else {
-                active.is_some_and(|p| p.shift)
-            },
+            native.unwrap_or_else(|| active.is_some_and(|p| p.shift)),
             Ordering::Release,
         );
         self.control.active.store(
-            self.enabled.load(Ordering::Acquire) && (fusion.active() || active.is_some()),
+            self.enabled.load(Ordering::Acquire) && (native.is_some() || active.is_some()),
             Ordering::Release,
         );
     }
     pub fn allowed(&self, tab: &str) -> bool {
-        if self.fusion.lock().unwrap().active() {
+        if self.fusion.lock().unwrap().active() || self.inventor.lock().unwrap().active() {
             return false;
         }
         let settings = self.settings.read().unwrap();
@@ -272,6 +280,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/enabled", put(enabled))
         .route("/api/capture/retry", post(retry))
         .route("/api/fusion/frame", post(fusion_frame))
+        .route("/api/inventor/frame", post(inventor_frame))
         // Compatibility discovery values. The helper redirects the resulting driver socket.
         .route(
             "/3dconnexion/nlproxy",
@@ -296,8 +305,9 @@ async fn status(State(app): State<Arc<App>>) -> Json<Value> {
     };
     let tabs = app.connected_tabs();
     let fusion_connected = app.fusion.lock().unwrap().connected();
+    let inventor_connected = app.inventor.lock().unwrap().connected();
     Json(
-        json!({"platform":std::env::consts::OS,"enabled":app.enabled.load(Ordering::Acquire),"routing":app.control.active.load(Ordering::Acquire),"settings":settings,"settingsPath":settings_path,"importedLegacy":imported,"capture":capture,"connectedTabs":tabs,"fusionConnected":fusion_connected,"lastMotion":*app.last_motion.lock().unwrap()}),
+        json!({"platform":std::env::consts::OS,"enabled":app.enabled.load(Ordering::Acquire),"routing":app.control.active.load(Ordering::Acquire),"settings":settings,"settingsPath":settings_path,"importedLegacy":imported,"capture":capture,"connectedTabs":tabs,"fusionConnected":fusion_connected,"inventorConnected":inventor_connected,"lastMotion":*app.last_motion.lock().unwrap()}),
     )
 }
 async fn settings(State(app): State<Arc<App>>, Json(settings): Json<Settings>) -> Response {
@@ -327,19 +337,35 @@ async fn retry(State(app): State<Arc<App>>) -> Response {
         Err(e) => bad(e.into()),
     }
 }
+fn bridge(app: &App, inventor: bool) -> &Mutex<crate::fusion::Bridge> {
+    if inventor { &app.inventor } else { &app.fusion }
+}
 async fn fusion_frame(
     State(app): State<Arc<App>>,
     Json(frame): Json<crate::fusion::Frame>,
 ) -> Response {
+    native_frame(app, frame, false)
+}
+async fn inventor_frame(
+    State(app): State<Arc<App>>,
+    Json(frame): Json<crate::fusion::Frame>,
+) -> Response {
+    native_frame(app, frame, true)
+}
+fn native_frame(app: Arc<App>, frame: crate::fusion::Frame, inventor: bool) -> Response {
     if let Err(error) = frame.validate() {
         return bad(error);
     }
-    app.fusion.lock().unwrap().update(&frame);
-    if frame.active && frame.toggle {
+    bridge(&app, inventor).lock().unwrap().update(&frame);
+    // Fusion owns the pointer during a lease overlap. The other host still
+    // drains its queued motion below but cannot move a camera or edit settings.
+    let owner = !(inventor && app.fusion.lock().unwrap().active());
+    if owner && frame.active && frame.toggle {
         app.enabled.fetch_xor(true, Ordering::AcqRel);
         app.changed();
     }
-    if frame.active
+    if owner
+        && frame.active
         && app.enabled.load(Ordering::Acquire)
         && (frame.pick.is_some() || frame.resume_auto)
     {
@@ -348,15 +374,16 @@ async fn fusion_frame(
     }
     app.refresh();
     let settings = app.settings.read().unwrap().clone();
-    let allowed = frame.active && app.enabled.load(Ordering::Acquire);
-    let camera = app
-        .fusion
-        .lock()
-        .unwrap()
-        .camera(&frame, &settings, &app.control, allowed);
+    let allowed = owner && frame.active && app.enabled.load(Ordering::Acquire);
+    let (camera, orbit_point) = {
+        let mut bridge = bridge(&app, inventor).lock().unwrap();
+        let camera = bridge.camera(&frame, &settings, &app.control, allowed);
+        (camera, bridge.orbit_point(&frame, &settings))
+    };
+    let orbit_point = orbit_point.filter(|_| allowed && settings.show_orbit_point);
     match camera {
         Ok(camera) => Json(
-            json!({"camera":camera,"enabled":app.enabled.load(Ordering::Acquire),
+            json!({"camera":camera,"orbitPoint":orbit_point,"enabled":app.enabled.load(Ordering::Acquire),
             "contactsDown":app.control.contacts_down.load(Ordering::Acquire),
             "toggleKey":settings.toggle_key,"autoRotationCenter":settings.auto_rotation_center}),
         )

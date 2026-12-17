@@ -11,7 +11,7 @@ use trackpad_cad::{
 #[derive(Parser)]
 #[command(
     version,
-    about = "Native six-axis trackpad navigation for Onshape and Fusion"
+    about = "Native six-axis trackpad navigation for Onshape, Fusion and Inventor"
 )]
 struct Args {
     #[command(subcommand)]
@@ -37,6 +37,8 @@ enum Command {
         #[arg(long)]
         directory: Option<PathBuf>,
     },
+    /// Install the bundled Inventor add-in for the current user.
+    InstallInventor,
     /// Replay JSONL contact samples without opening input devices or sending camera motion.
     Replay { file: PathBuf },
     /// Render a Rune UI preview using temporary preferences, without capture or a server.
@@ -46,7 +48,7 @@ enum Command {
         output: Option<PathBuf>,
         #[arg(long)]
         tree: Option<PathBuf>,
-        #[arg(long, default_value="motion", value_parser=["motion","pan","zoom","roll","connection","fusion","advanced"])]
+        #[arg(long, default_value="motion", value_parser=["motion","pan","zoom","roll","connection","fusion","inventor","advanced"])]
         page: String,
         #[arg(long, default_value_t=940, value_parser=clap::value_parser!(u32).range(620..=3000))]
         width: u32,
@@ -67,6 +69,14 @@ fn main() -> Result<()> {
         println!("Installed Fusion add-in: {}", path.display());
         println!(
             "In Fusion, open Utilities > Add-Ins > Scripts and Add-Ins, run TrackpadCAD, and enable Run on Startup."
+        );
+        return Ok(());
+    }
+    if let Some(Command::InstallInventor) = &args.command {
+        let path = trackpad_cad::inventor::install(None, None, None)?;
+        println!("Installed Inventor add-in: {}", path.display());
+        println!(
+            "Restart Inventor. If it is listed as blocked, open Tools > Add-Ins, clear Block and tick Loaded/Unloaded."
         );
         return Ok(());
     }

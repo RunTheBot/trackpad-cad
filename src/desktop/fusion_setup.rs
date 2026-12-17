@@ -13,7 +13,8 @@ pub(super) struct Setup {
 
 impl Desktop {
     pub(super) fn open_fusion(&mut self) {
-        self.page = Page::Fusion;
+        self.page = Page::Desktop;
+        self.desktop_app = super::DesktopApp::Fusion;
         let setup = &mut self.fusion_setup;
         let check = (|| -> anyhow::Result<Installation> {
             let folder = match &setup.directory {

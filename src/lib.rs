@@ -3,6 +3,7 @@ pub mod config;
 pub mod desktop;
 pub mod fusion;
 pub mod gesture;
+pub mod inventor;
 pub mod navigation;
 pub mod protocol;
 pub mod server;

@@ -5,7 +5,7 @@
 
 TrackPad CAD is licensed under [Creative Commons Attribution–NonCommercial–ShareAlike 4.0 International (CC BY-NC-SA 4.0)](LICENSE). Third-party components retain their respective licenses; see [THIRD_PARTY.md](THIRD_PARTY.md).
 
-A Rust rewrite of TrackPad CAD, with native trackpad navigation in Onshape and Autodesk Fusion. One compiled application owns contact capture, gesture recognition, settings, diagnostics, and the local six-axis navigation service. Fusion uses a small Python add-in for its camera API. There is no PowerShell, runtime C# compilation, or .NET dependency.
+A Rust rewrite of TrackPad CAD, with native trackpad navigation in Onshape, Autodesk Fusion and Autodesk Inventor. One compiled application owns contact capture, gesture recognition, settings, diagnostics, and the local six-axis navigation service. Fusion uses a small Python add-in for its camera API. The Inventor add-in uses .NET 10.
 
 **The browser is not the input device.** Rust reads individual trackpad contacts through an OS adapter. The relative angle between two contacts produces roll around the screen normal. The small browser helper connects Onshape's existing 3Dconnexion navigation client to this app and reports which canvas is active. It does not infer motion from wheel events or synthesize mouse drags.
 
@@ -86,6 +86,10 @@ trackpad-cad --device /dev/input/eventN
 The app auto-detects a readable calibrated touchpad if no device is specified. Grant read access to that particular touchpad device using your distribution's device-access mechanism, then use **Retry trackpad capture**. The app never changes device permissions or global OS gesture settings. OS gestures assigned to three or four fingers remain OS gestures.
 
 These are implemented adapters, not a claim of end-to-end verification on hardware that was unavailable here. Safari is not packaged with a helper. The old native-CAD virtual HID output path is not included. Three-finger taps are recognized in the engine, but frame-selection output is not connected in this rewrite.
+
+### Autodesk Inventor
+
+On Windows with Inventor 2025 or newer, open **Inventor** in TrackPad CAD and select **Install add-in**, or run `trackpad-cad install-inventor`. Restart Inventor and open a part or assembly. If the add-in is blocked, open **Tools > Add-Ins**, clear **Block**, and tick **Loaded/Unloaded**. Controls are the same as Fusion. Inventor support is experimental.
 
 ### Autodesk Fusion
 

@@ -9,11 +9,17 @@ use std::{
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum DesktopApp {
+    Fusion,
+    Inventor,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Motion,
     Roll,
     Connection,
-    Fusion,
+    Desktop,
     Advanced,
 }
 
@@ -23,6 +29,7 @@ struct Status {
     routing: bool,
     tabs: usize,
     fusion_connected: bool,
+    inventor_connected: bool,
     device: String,
     samples: u64,
     capture_ready: bool,
@@ -37,6 +44,7 @@ impl Status {
             routing: app.control.active.load(Ordering::Acquire) && capture.running,
             tabs: app.connected_tabs(),
             fusion_connected: app.fusion.lock().unwrap().connected(),
+            inventor_connected: app.inventor.lock().unwrap().connected(),
             device: capture.device,
             samples: capture.samples,
             capture_ready: capture.running,
@@ -56,6 +64,7 @@ enum Gesture {
 mod fusion_setup;
 #[cfg(windows)]
 mod glass;
+mod inventor_setup;
 mod liquid;
 
 struct Desktop {
@@ -70,7 +79,9 @@ struct Desktop {
     linux_device: TextEdit,
     status: Status,
     page: Page,
+    desktop_app: DesktopApp,
     fusion_setup: fusion_setup::Setup,
+    inventor_setup: inventor_setup::Setup,
     motion_gesture: Gesture,
     message: String,
     error: bool,
@@ -93,7 +104,9 @@ impl Desktop {
             settings,
             app,
             page: Page::Motion,
+            desktop_app: DesktopApp::Fusion,
             fusion_setup: fusion_setup::Setup::default(),
+            inventor_setup: inventor_setup::Setup::default(),
             motion_gesture: Gesture::Orbit,
             message: String::new(),
             error: false,
@@ -313,7 +326,7 @@ mod symbols {
 
 fn section(key: &'static str, k: &Kit) -> El {
     let mark = match key {
-        "connection" | "advanced-settings" | "fusion-setup" => liquid::INSPECTOR,
+        "connection" | "advanced-settings" | "fusion-setup" | "inventor-setup" => liquid::INSPECTOR,
         _ => liquid::DETAILS,
     };
     panel(k, mark).key(key).w_full().px(20.).py(20.).gap(16.)
@@ -796,6 +809,28 @@ fn connection_page(s: &Desktop, k: &Kit) -> El {
             k,
         ))
         .child(setting_row(
+            "Inventor",
+            row()
+                .center_y()
+                .gap(12.)
+                .child(muted(
+                    if status.inventor_connected {
+                        "Connected"
+                    } else {
+                        "Not connected"
+                    },
+                    k,
+                ))
+                .child(
+                    Button::new("Set up Inventor")
+                        .variant(ButtonVariant::Neutral)
+                        .on_press(Desktop::open_inventor)
+                        .build(k)
+                        .key("setup-inventor"),
+                ),
+            k,
+        ))
+        .child(setting_row(
             "Contact samples",
             muted(status.samples.to_string(), k),
             k,
@@ -993,7 +1028,7 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
         ("Paused", k.c.text_muted)
     } else if !s.status.capture_ready {
         ("No trackpad", k.c.warning.fg)
-    } else if s.status.tabs == 0 && !s.status.fusion_connected {
+    } else if s.status.tabs == 0 && !s.status.fusion_connected && !s.status.inventor_connected {
         ("No CAD connected", k.c.warning.fg)
     } else if s.status.routing {
         ("Navigating", k.c.success.fg)
@@ -1051,7 +1086,7 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
             "tab-Connection",
             &symbols::LINK,
         ),
-        ("Fusion", Page::Fusion, "tab-Fusion", &symbols::FUSION),
+        ("Desktop", Page::Desktop, "tab-Desktop", &symbols::FUSION),
         (
             "Settings",
             Page::Advanced,
@@ -1062,8 +1097,8 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
         navigation = navigation.child(
             navigation_row(
                 sidebar_item(name, symbol, s.page == page, &k).on_press(move |s: &mut Desktop| {
-                    if page == Page::Fusion {
-                        s.open_fusion()
+                    if page == Page::Desktop {
+                        s.open_desktop()
                     } else {
                         s.page = page
                     }
@@ -1083,18 +1118,47 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
         Page::Roll => ("Roll", gesture_instruction(Gesture::Roll)),
         Page::Connection => (
             "Connection",
-            "Check your trackpad, Onshape and Fusion connections.",
+            "Check your trackpad, Onshape, Fusion and Inventor connections.",
         ),
-        Page::Fusion => (
-            "Autodesk Fusion",
-            "Use your trackpad to orbit, pan, zoom and roll in Fusion.",
+        Page::Desktop => (
+            "Desktop apps",
+            "Use your trackpad to orbit, pan, zoom and roll in Autodesk Fusion and Inventor.",
         ),
         Page::Advanced => ("Settings", "Adjust navigation across all gestures."),
     };
     let body = match s.page {
         Page::Motion | Page::Roll => gesture_page(s, &k),
         Page::Connection => connection_page(s, &k),
-        Page::Fusion => fusion_setup::page(s, &k),
+        Page::Desktop => {
+            let mut switch = row().w_full().gap(8.);
+            for (name, app) in [
+                ("Fusion", DesktopApp::Fusion),
+                ("Inventor", DesktopApp::Inventor),
+            ] {
+                switch = switch.child(
+                    Button::new(name)
+                        .variant(if s.desktop_app == app {
+                            ButtonVariant::Submit
+                        } else {
+                            ButtonVariant::Neutral
+                        })
+                        .on_press(move |s: &mut Desktop| s.desktop_app = app)
+                        .build(&k)
+                        .key(match app {
+                            DesktopApp::Fusion => "app-Fusion",
+                            DesktopApp::Inventor => "app-Inventor",
+                        }),
+                );
+            }
+            col()
+                .w_full()
+                .gap(16.)
+                .child(switch)
+                .child(match s.desktop_app {
+                    DesktopApp::Fusion => fusion_setup::page(s, &k),
+                    DesktopApp::Inventor => inventor_setup::page(s, &k),
+                })
+        }
         Page::Advanced => advanced_page(s, &k),
     };
     let feedback = if !s.message.is_empty() {
@@ -1169,7 +1233,7 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
                                 .continuous_corners()
                                 .key("toggle-navigation")
                                 .help(format!(
-                                    "{} toggles navigation in Onshape or Fusion",
+                                    "{} toggles navigation in Onshape, Fusion or Inventor",
                                     s.settings.toggle_key
                                 )),
                         ),
@@ -1193,7 +1257,7 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
                         .scroll(ScrollSpec::default())
                         .child(body),
                 )
-                .child(if s.page == Page::Fusion && !s.dirty {
+                .child(if s.page == Page::Desktop && !s.dirty {
                     col().h(0.)
                 } else {
                     row()
@@ -1248,7 +1312,7 @@ fn spec(size: (f32, f32)) -> AppSpec<Desktop> {
             }),
             ("roll", |s| s.page = Page::Roll),
             ("connection", |s| s.page = Page::Connection),
-            ("fusion", Desktop::open_fusion),
+            ("desktop", Desktop::open_desktop),
             ("advanced", |s| s.page = Page::Advanced),
         ],
         min_size: Some((620., 620.)),
@@ -1334,6 +1398,9 @@ pub fn preview(app: Arc<App>, args: Vec<String>, size: (f32, f32)) -> anyhow::Re
     let mut state = Desktop::new(app);
     let settings_path = state.app.store.lock().unwrap().path.clone();
     state.fusion_setup.directory = Some(settings_path.with_file_name("AddIns").join("TrackpadCAD"));
+    state.inventor_setup.directory = Some(settings_path.with_file_name("inventor-files"));
+    state.inventor_setup.manifest_dirs =
+        Some(vec![settings_path.with_file_name("inventor-addins")]);
     if args.is_empty() {
         return settings_window(&state)
             .init(move || state)
@@ -1348,6 +1415,14 @@ pub fn preview(app: Arc<App>, args: Vec<String>, size: (f32, f32)) -> anyhow::Re
         .init(move || state)
         .try_run()
         .map_err(anyhow::Error::msg)
+}
+impl Desktop {
+    fn open_desktop(&mut self) {
+        let app = self.desktop_app;
+        self.open_fusion();
+        self.open_inventor();
+        self.desktop_app = app;
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -1372,7 +1447,7 @@ mod tests {
         rt.state.fusion_setup.directory = Some(root.clone());
         press(&mut rt, "tab-Connection");
         press(&mut rt, "setup-fusion");
-        assert!(rt.state.page == Page::Fusion);
+        assert!(rt.state.page == Page::Desktop);
         assert!(!root.exists());
         assert!(rt.find("reset-motion").is_none());
         let ([x, y, w, h], _) = rt.presented("install-fusion").unwrap();
@@ -1401,7 +1476,7 @@ mod tests {
         let blocked = root.join("TrackpadCAD.py");
         std::fs::create_dir_all(&blocked).unwrap();
         rt.state.fusion_setup.directory = Some(root);
-        press(&mut rt, "tab-Fusion");
+        press(&mut rt, "tab-Desktop");
         assert!(rt.find("fusion-error").is_some());
         std::fs::remove_dir(&blocked).unwrap();
         press(&mut rt, "install-fusion");
@@ -1414,7 +1489,7 @@ mod tests {
         let (dir, mut rt) = runtime();
         let root = dir.path().join("AddIns/TrackpadCAD");
         rt.state.fusion_setup.directory = Some(root.clone());
-        press(&mut rt, "tab-Fusion");
+        press(&mut rt, "tab-Desktop");
         rt.state
             .app
             .fusion
@@ -1429,9 +1504,105 @@ mod tests {
                 resume_auto: false,
                 camera: None,
                 pick: None,
+                center_checked: false,
+                center: None,
             });
         press(&mut rt, "install-fusion");
         assert!(rt.state.status.fusion_connected);
+        assert!(!root.exists());
+    }
+    fn inventor_fixture(
+        rt: &mut Runtime<Desktop>,
+        dir: &std::path::Path,
+    ) -> (
+        std::path::PathBuf,
+        Vec<std::path::PathBuf>,
+        std::path::PathBuf,
+    ) {
+        let root = dir.join("inventor-files");
+        let manifests = vec![dir.join("Inventor 2027/Addins")];
+        let payload = dir.join("payload");
+        std::fs::create_dir_all(&payload).unwrap();
+        for name in ["TrackPadCad.Inventor.dll", "TrackPadCad.Inventor.deps.json"] {
+            std::fs::write(payload.join(name), name).unwrap();
+        }
+        rt.state.inventor_setup.directory = Some(root.clone());
+        rt.state.inventor_setup.manifest_dirs = Some(manifests.clone());
+        rt.state.inventor_setup.payload = Some(payload.clone());
+        (root, manifests, payload)
+    }
+
+    #[test]
+    fn inventor_setup_installs_and_repairs() {
+        use crate::inventor::{Installation, installation};
+        let (dir, mut rt) = runtime();
+        let (root, manifests, payload) = inventor_fixture(&mut rt, dir.path());
+        press(&mut rt, "tab-Connection");
+        press(&mut rt, "setup-inventor");
+        assert!(rt.state.page == Page::Desktop);
+        press(&mut rt, "install-inventor");
+        assert_eq!(
+            installation(&root, &manifests, &payload).unwrap(),
+            Installation::Current
+        );
+        std::fs::write(root.join("custom.txt"), "keep").unwrap();
+        std::fs::write(root.join("TrackPadCad.Inventor.dll"), "old").unwrap();
+        press(&mut rt, "install-inventor");
+        assert_eq!(
+            installation(&root, &manifests, &payload).unwrap(),
+            Installation::Different
+        );
+        press(&mut rt, "install-inventor");
+        assert_eq!(
+            installation(&root, &manifests, &payload).unwrap(),
+            Installation::Current
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("custom.txt")).unwrap(),
+            "keep"
+        );
+    }
+
+    #[test]
+    fn inventor_setup_recovers_from_unreadable_destination() {
+        let (dir, mut rt) = runtime();
+        let (root, _, _) = inventor_fixture(&mut rt, dir.path());
+        let blocked = root.join("TrackPadCad.Inventor.dll");
+        std::fs::create_dir_all(&blocked).unwrap();
+        press(&mut rt, "tab-Desktop");
+        press(&mut rt, "app-Inventor");
+        assert!(rt.find("inventor-error").is_some());
+        std::fs::remove_dir(&blocked).unwrap();
+        press(&mut rt, "install-inventor");
+        assert!(rt.find("inventor-error").is_none());
+        assert!(!blocked.exists());
+    }
+
+    #[test]
+    fn inventor_setup_checks_live_session_before_writing() {
+        let (dir, mut rt) = runtime();
+        let (root, _, _) = inventor_fixture(&mut rt, dir.path());
+        press(&mut rt, "tab-Desktop");
+        press(&mut rt, "app-Inventor");
+        rt.state
+            .app
+            .inventor
+            .lock()
+            .unwrap()
+            .update(&crate::fusion::Frame {
+                session: "a".repeat(32),
+                context: "doc".into(),
+                active: false,
+                shift: false,
+                toggle: false,
+                resume_auto: false,
+                camera: None,
+                pick: None,
+                center_checked: false,
+                center: None,
+            });
+        press(&mut rt, "install-inventor");
+        assert!(rt.state.status.inventor_connected);
         assert!(!root.exists());
     }
     #[test]
