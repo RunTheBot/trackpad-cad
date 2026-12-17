@@ -89,7 +89,7 @@ These are implemented adapters, not a claim of end-to-end verification on hardwa
 
 ### Autodesk Inventor
 
-On Windows with Inventor 2025 or newer, open **Desktop > Inventor** in TrackPad CAD and select **Install add-in**, or run `trackpad-cad install-inventor`. Restart Inventor and open a part or assembly. If the add-in is blocked, open **Tools > Add-Ins**, clear **Block**, and tick **Loaded/Unloaded**. Controls are the same as Fusion. Inventor support is experimental. Release packages include the add-in only when it was built beforehand with `dotnet build -c Release` in `native/inventor-dotnet`, which needs Inventor installed for its interop library. The Windows uninstaller runs `trackpad-cad uninstall-addins`, which removes the Fusion and Inventor add-ins.
+On Windows with Inventor 2025 or newer, open **Desktop > Inventor** in TrackPad CAD and select **Install add-in**, or run `trackpad-cad install-inventor`. Restart Inventor and open a part or assembly. If the add-in is blocked, open **Tools > Add-Ins**, clear **Block**, and tick **Loaded/Unloaded**. Controls are the same as Fusion. Inventor support is experimental. Release packages include a prebuilt add-in from `native/inventor-dotnet/prebuilt`; see [docs/inventor-addin-release.md](docs/inventor-addin-release.md) for how to rebuild it. The Windows uninstaller runs `trackpad-cad uninstall-addins`, which removes the Fusion and Inventor add-ins.
 
 ### Autodesk Fusion
 

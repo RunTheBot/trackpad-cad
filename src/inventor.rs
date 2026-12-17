@@ -16,6 +16,9 @@ pub fn payload_directory() -> Result<PathBuf> {
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("native/inventor-dotnet/bin/Release/net10.0-windows"),
         );
+        candidates.push(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("native/inventor-dotnet/prebuilt"),
+        );
     }
     candidates
         .into_iter()

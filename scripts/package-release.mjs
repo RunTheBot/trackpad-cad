@@ -98,15 +98,14 @@ async function pack(tag, name, target, metadataFile, output, docs) {
   await copy('Cargo.lock', path.join(stage, 'Cargo.lock'));
   await copy('extension', path.join(stage, 'extension'));
   if (await exists('fusion')) await copy('fusion', path.join(stage, 'fusion'));
-  // The Inventor add-in needs Autodesk's interop DLL to build, which CI runners do not have. Ship it
-  // when it was built beforehand (dotnet build -c Release in native/inventor-dotnet); say so when it is missing.
-  if (platform.host === 'win32') {
-    const built = path.resolve('native/inventor-dotnet/bin/Release/net10.0-windows');
-    const files = ['TrackPadCad.Inventor.dll', 'TrackPadCad.Inventor.deps.json'];
-    if (await exists(path.join(built, files[0]))) {
-      for (const file of files) await copy(path.join(built, file), path.join(stage, 'inventor', file));
-    } else {
-      console.warn('Inventor add-in was not built; this package will not include it.');
+  // The Inventor add-in needs Autodesk's interop DLL to build, which CI runners do not have, so the
+  // add-in is built on a machine with Inventor and committed to native/inventor-dotnet/prebuilt
+  // (see docs/inventor-addin-release.md). Releases must include it; old tags predate the add-in.
+  if (platform.host === 'win32' && await exists('native/inventor-dotnet')) {
+    const prebuilt = path.resolve('native/inventor-dotnet/prebuilt');
+    for (const file of ['TrackPadCad.Inventor.dll', 'TrackPadCad.Inventor.deps.json']) {
+      if (!await exists(path.join(prebuilt, file))) throw new Error(`Missing prebuilt Inventor add-in file ${file}; see docs/inventor-addin-release.md`);
+      await copy(path.join(prebuilt, file), path.join(stage, 'inventor', file));
     }
   }
   await notices(metadata, path.join(stage, 'licenses'));
