@@ -198,6 +198,7 @@ public sealed class Host : IDisposable
         frame.Context = context;
         frame.Camera = observed.Camera;
         frame.Shift = keys.Shift;
+        frame.Sketch = _document?.GetActiveSketch2() is not null;
         frame.Toggle = toggle;
         frame.ResumeAuto = resume;
     }

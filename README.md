@@ -49,6 +49,8 @@ The app opens a native desktop window built with [Rune](https://github.com/anoma
 | Twist two fingers | Roll around the screen normal |
 | Double Control (Manual orbit center only) | Set the orbit point to the surface under the cursor |
 
+While you edit a sketch, two fingers pan instead and **Shift** + two fingers orbit and roll. This works in Onshape (helper 2.0.6 or later), Fusion, Inventor and SolidWorks. Turn it off with **Motion → Pan in sketches**.
+
 Moving into toolbars, blurring the tab, hiding the page, losing the helper connection, or pausing navigation stops routing. The helper suppresses duplicate browser scroll/zoom only while the native app is ready and owns the active canvas. Motion settings preview immediately; **Save preferences** persists them.
 
 Closing settings keeps capture and navigation running in the system tray (macOS menu bar). Click the icon to reopen settings; its menu offers **Navigation enabled** and **Quit TrackPad CAD**. Opening the app again also brings settings forward. The window's **Quit** button exits completely. Pass `--background` to start directly in the tray. If no tray host is available, settings stay accessible and closing the window exits. GNOME needs a StatusNotifier/AppIndicator extension for background tray mode.

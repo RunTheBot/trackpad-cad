@@ -165,6 +165,7 @@ impl Desktop {
         self.settings.invert_orbit = defaults.invert_orbit;
         self.settings.invert_pan = defaults.invert_pan;
         self.settings.show_orbit_point = defaults.show_orbit_point;
+        self.settings.sketch_pan = defaults.sketch_pan;
         self.settings.auto_rotation_center = defaults.auto_rotation_center;
         self.preview();
     }
@@ -604,6 +605,23 @@ fn orbit_center_controls(s: &Desktop, k: &Kit) -> El {
                 |prefs| prefs.show_orbit_point = !prefs.show_orbit_point,
             )
             .key("show-orbit-point"),
+        )
+        .child(
+            switch_row(k, "Pan in sketches", s.settings.sketch_pan, |prefs| {
+                prefs.sketch_pan = !prefs.sketch_pan
+            })
+            .key("sketch-pan"),
+        )
+        .child(
+            muted(
+                if s.settings.sketch_pan {
+                    "In a sketch, two fingers pan. Hold Shift to orbit and roll."
+                } else {
+                    "Sketches use the same controls as the model."
+                },
+                k,
+            )
+            .w_full(),
         )
 }
 fn gesture_inspector(s: &Desktop, k: &Kit, gesture: Gesture) -> El {
@@ -1552,6 +1570,7 @@ mod tests {
                 context: "doc".into(),
                 active: false,
                 shift: false,
+                sketch: false,
                 toggle: false,
                 resume_auto: false,
                 camera: None,
@@ -1646,6 +1665,7 @@ mod tests {
                 context: "doc".into(),
                 active: false,
                 shift: false,
+                sketch: false,
                 toggle: false,
                 resume_auto: false,
                 camera: None,
@@ -1698,6 +1718,7 @@ mod tests {
                 context: "doc".into(),
                 active: false,
                 shift: false,
+                sketch: false,
                 toggle: false,
                 resume_auto: false,
                 camera: None,

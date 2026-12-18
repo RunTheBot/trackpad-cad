@@ -106,6 +106,9 @@ pub struct Frame {
     pub active: bool,
     #[serde(default)]
     pub shift: bool,
+    /// The host is editing a sketch.
+    #[serde(default)]
+    pub sketch: bool,
     #[serde(default)]
     pub toggle: bool,
     #[serde(default)]
@@ -160,6 +163,7 @@ pub struct Bridge {
     seen: Option<Instant>,
     active: bool,
     pub shift: bool,
+    pub sketch: bool,
     pivot: Option<[f64; 3]>,
     gesture_pivot: Option<[f64; 3]>,
     center: Option<[f64; 3]>,
@@ -174,6 +178,7 @@ impl Bridge {
             seen: None,
             active: false,
             shift: false,
+            sketch: false,
             pivot: None,
             gesture_pivot: None,
             center: None,
@@ -208,6 +213,7 @@ impl Bridge {
         self.context.clone_from(&frame.context);
         self.active = frame.active;
         self.shift = frame.shift;
+        self.sketch = frame.active && frame.sketch;
         self.seen = Some(Instant::now());
         if frame.active {
             if let Some(pick) = frame.pick {
@@ -492,6 +498,7 @@ mod tests {
             context: "doc".into(),
             active: true,
             shift: false,
+            sketch: false,
             toggle: false,
             resume_auto: false,
             camera: Some(camera()),
@@ -534,6 +541,39 @@ mod tests {
         assert!(!bridge.active());
     }
     #[test]
+    fn sketch_is_reported_only_while_the_view_is_active() {
+        let (tx, _) = broadcast::channel(64);
+        let mut bridge = Bridge::new(&tx);
+        let mut frame = Frame {
+            session: "a".repeat(32),
+            context: "doc".into(),
+            active: true,
+            shift: false,
+            sketch: true,
+            toggle: false,
+            resume_auto: false,
+            camera: Some(camera()),
+            pick: None,
+            center_checked: false,
+            center: None,
+        };
+        bridge.update(&frame);
+        assert!(bridge.sketch);
+        frame.active = false;
+        frame.camera = None;
+        bridge.update(&frame);
+        assert!(!bridge.sketch);
+        let old: Frame = serde_json::from_str(&format!(
+            r#"{{"session":"{}","context":"doc","active":false,"camera":null,"pick":null}}"#,
+            "a".repeat(32)
+        ))
+        .unwrap();
+        assert!(
+            !old.sketch,
+            "add-ins that predate sketch detection still parse"
+        );
+    }
+    #[test]
     fn auto_pivot_follows_the_center_hit_and_falls_back_to_the_target() {
         let (tx, _) = broadcast::channel(64);
         let mut bridge = Bridge::new(&tx);
@@ -542,6 +582,7 @@ mod tests {
             context: "doc".into(),
             active: true,
             shift: false,
+            sketch: false,
             toggle: false,
             resume_auto: false,
             camera: Some(camera()),

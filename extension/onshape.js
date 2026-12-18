@@ -9,7 +9,16 @@
   const drivers = new Set();
   let controls = { enabled: false, captureReady: false, toggleKey: 'F8' };
   let page = null, retry = 0, delay = 250, suspended = false;
-  let hovered = null, pointer = null, shift = false, lastState = '';
+  let hovered = null, pointer = null, shift = false, sketch = false, lastState = '';
+  // An open sketch shows its feature dialog, with options found in no other dialog.
+  const sketchXPath = '//*[normalize-space(text())="Disable imprinting" or normalize-space(text())="Show constraints"]';
+  const sketchOpen = () => {
+    try {
+      const found = document.evaluate(sketchXPath, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+      for (let i = 0; i < found.snapshotLength; i++) if (found.snapshotItem(i).getClientRects().length > 0) return true;
+    } catch {}
+    return false;
+  };
   let controlDown = null, lastControl = null;
   let controlShift = false, lastControlShift = false;
   const resetControl = () => { controlDown = null; lastControl = null; };
@@ -41,7 +50,7 @@
   const announce = (force = false) => {
     if (!active() || !controls.enabled || !sdkSockets.size) resetControl();
     for (const driver of drivers) driver.setMarkerActive(controls.showOrbitPoint !== false && controls.enabled && controls.captureReady && active() && sdkSockets.has(driver));
-    const message = JSON.stringify({ active: active(), sdk: sdkSockets.size > 0, shift, url: location.href });
+    const message = JSON.stringify({ active: active(), sdk: sdkSockets.size > 0, shift, sketch, url: location.href });
     if (page?.readyState !== NativeWebSocket.OPEN || (!force && message === lastState)) return;
     lastState = message; page.send(message);
   };
@@ -135,12 +144,21 @@
   };
   for (const name of ['wheel', 'gesturestart', 'gesturechange', 'gestureend'])
     document.addEventListener(name, suppress, { capture: true, passive: false });
-  let observed = canvas(), pending = 0;
+  let observed = canvas(), pending = 0, sketchCheck = 0;
+  // Opening or closing a sketch changes the page; check at most four times a second.
+  const checkSketch = () => {
+    if (!sketchCheck) sketchCheck = setTimeout(() => {
+      sketchCheck = 0;
+      const open = sketchOpen();
+      if (open !== sketch) { sketch = open; announce(); }
+    }, 250);
+  };
   new MutationObserver(() => {
+    checkSketch();
     if (observed?.isConnected) return;
     const replacement = canvas(); if (observed === replacement) return;
     observed = replacement;
     if (!pending) pending = requestAnimationFrame(() => { pending = 0; refresh(); });
   }).observe(document, { childList: true, subtree: true });
-  connect(); refresh();
+  connect(); refresh(); checkSketch();
 })();

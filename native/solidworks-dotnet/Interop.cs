@@ -21,6 +21,7 @@ public interface IModelDoc2
     [DispId(65609)] int GetType();
     [DispId(66008)] int RayIntersections([MarshalAs(UnmanagedType.Struct)] object bodies, [MarshalAs(UnmanagedType.Struct)] object basePoints, [MarshalAs(UnmanagedType.Struct)] object vectors, int options, double hitRadius, double offset);
     [DispId(66010)][return: MarshalAs(UnmanagedType.Struct)] object? GetRayIntersectionsPoints();
+    [DispId(66054)][return: MarshalAs(UnmanagedType.IDispatch)] object? GetActiveSketch2();
 }
 
 [ComImport, Guid("83A33D32-27C5-11CE-BFD4-00400513BB57"), InterfaceType(ComInterfaceType.InterfaceIsIDispatch)]

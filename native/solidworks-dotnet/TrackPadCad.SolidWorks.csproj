@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>TrackPadCad.SolidWorks</AssemblyName>
     <RootNamespace>TrackPadCad.SolidWorksAddIn</RootNamespace>
-    <Version>2.5.0</Version>
+    <Version>2.6.0</Version>
     <!-- The COM registration names the assembly version, so keep it fixed across releases. -->
     <AssemblyVersion>1.0.0.0</AssemblyVersion>
     <ComVisible>false</ComVisible>

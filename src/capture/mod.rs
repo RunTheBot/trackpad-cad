@@ -29,6 +29,8 @@ pub struct Control {
     /// Suppress OS-generated wheel input while Fusion consumes native contacts.
     pub fusion_scroll: AtomicBool,
     pub shift: AtomicBool,
+    /// The active CAD view is editing a sketch and sketch panning is enabled.
+    pub sketch: AtomicBool,
     pub smoothing_ms: AtomicU32,
     pub roll_smoothing_ms: AtomicU32,
     pub roll_filter: Mutex<RollFilter>,
@@ -49,6 +51,7 @@ pub struct Sink {
     smoother: Smoother,
     last_tick: std::time::Instant,
     last_shift: bool,
+    last_sketch: bool,
     contact_ids: Vec<u32>,
     last_sample: std::time::Instant,
 }
@@ -60,6 +63,7 @@ impl Sink {
         self.status.lock().unwrap().samples += 1;
         self.last_sample = std::time::Instant::now();
         let shift = self.control.shift.load(Ordering::Acquire);
+        let sketch = self.control.sketch.load(Ordering::Acquire);
         let mut ids: Vec<_> = contacts.iter().map(|c| c.id).collect();
         ids.sort_unstable();
         let valid = contacts.len() <= 10
@@ -69,7 +73,7 @@ impl Sink {
             self.cancel();
             return;
         }
-        if shift != self.last_shift || ids != self.contact_ids {
+        if shift != self.last_shift || sketch != self.last_sketch || ids != self.contact_ids {
             self.control.contacts_down.store(false, Ordering::Release);
             let generation = self.control.generation.fetch_add(1, Ordering::AcqRel) + 1;
             self.smoother.clear();
@@ -80,6 +84,7 @@ impl Sink {
             });
         }
         self.last_shift = shift;
+        self.last_sketch = sketch;
         self.contact_ids = ids;
         self.control
             .contacts_down
@@ -91,6 +96,7 @@ impl Sink {
                 ms: self.now(),
                 contacts,
                 shift,
+                sketch,
             });
             // Tap actions happen on lift, when contacts_down is already false.
             // Publish them immediately rather than losing them to a later rebase.
@@ -187,6 +193,7 @@ impl Capture {
             smoother: Smoother::default(),
             last_tick: std::time::Instant::now(),
             last_shift: false,
+            last_sketch: false,
             contact_ids: Vec::new(),
             last_sample: std::time::Instant::now(),
         };
@@ -360,6 +367,7 @@ mod tests {
                 smoother: Smoother::default(),
                 last_tick: now - std::time::Duration::from_millis(8),
                 last_shift: false,
+                last_sketch: false,
                 contact_ids: Vec::new(),
                 last_sample: now,
             },

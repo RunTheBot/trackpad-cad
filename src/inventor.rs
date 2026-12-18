@@ -4,6 +4,25 @@ use std::path::{Path, PathBuf};
 const FILES: [&str; 2] = ["TrackPadCad.Inventor.dll", "TrackPadCad.Inventor.deps.json"];
 const MANIFEST: &str = "TrackPadCAD.addin";
 const FIRST_YEAR: u32 = 2025;
+const CLASS_ID: &str = "{0D5B7C1A-8E24-4F6B-A9D3-5C7E2B418F60}";
+
+/// Other manifests in `dir` that register this add-in's class, such as ones left by older builds.
+/// Inventor loads only one manifest per class, so a stale one can shadow the current install.
+fn stale_manifests(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name().is_some_and(|n| n != MANIFEST)
+                && p.extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("addin"))
+                && std::fs::read_to_string(p).is_ok_and(|text| text.contains(CLASS_ID))
+        })
+        .collect()
+}
 
 pub fn payload_directory() -> Result<PathBuf> {
     let bundled = std::env::current_exe()?
@@ -195,6 +214,10 @@ pub fn install(
     for dir in &dirs {
         std::fs::create_dir_all(dir)
             .with_context(|| format!("Could not create {}", dir.display()))?;
+        for stale in stale_manifests(dir) {
+            std::fs::remove_file(&stale)
+                .with_context(|| format!("Could not remove {}", stale.display()))?;
+        }
         let path = dir.join(MANIFEST);
         write_atomic(&path, manifest(&root.join(FILES[0])).as_bytes())
             .with_context(|| format!("Could not write {}", path.display()))?;
@@ -231,6 +254,9 @@ pub fn uninstall(files_dir: Option<PathBuf>, manifest_dirs: Option<Vec<PathBuf>>
     };
     for dir in &dirs {
         remove(dir.join(MANIFEST));
+        for stale in stale_manifests(dir) {
+            remove(stale);
+        }
     }
     for name in FILES {
         remove(root.join(name));
@@ -326,8 +352,23 @@ mod tests {
             installation(&root, &dirs, &payload).unwrap(),
             Installation::Different
         );
+        // A manifest left by an older build registers the same class and would shadow this one.
+        let stale = dirs[0].join("TrackPadCAD.DotNet.addin");
+        let other = dirs[0].join("Other.addin");
+        std::fs::write(&stale, manifest(Path::new("old.dll"))).unwrap();
+        std::fs::write(&other, "<Addin><ClassId>{other}</ClassId></Addin>").unwrap();
+        install(
+            Some(root.clone()),
+            Some(dirs.clone()),
+            Some(payload.clone()),
+        )
+        .unwrap();
+        assert!(!stale.exists() && other.exists());
+        std::fs::write(&stale, manifest(Path::new("old.dll"))).unwrap();
         assert!(uninstall(Some(root.clone()), Some(dirs.clone())).unwrap());
         assert!(!dirs[0].join(MANIFEST).exists() && !root.join(FILES[0]).exists());
+        assert!(!stale.exists() && other.exists());
+        std::fs::remove_file(&other).unwrap();
         assert!(!uninstall(Some(root.clone()), Some(dirs.clone())).unwrap());
     }
 }

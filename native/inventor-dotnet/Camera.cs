@@ -22,6 +22,7 @@ public sealed class Frame
     public string Context { get; set; } = "";
     public bool Active { get; set; }
     public bool Shift { get; set; }
+    public bool Sketch { get; set; }
     public bool Toggle { get; set; }
     public bool ResumeAuto { get; set; }
     public Camera? Camera { get; set; }

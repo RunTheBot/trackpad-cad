@@ -14,6 +14,9 @@ pub struct Sample {
     pub contacts: Vec<Contact>,
     #[serde(default)]
     pub shift: bool,
+    /// Editing a sketch: pan and zoom by default, orbit and roll with Shift.
+    #[serde(default)]
+    pub sketch: bool,
 }
 #[derive(Clone, Copy, Debug, Default, Serialize)]
 pub struct Motion {
@@ -208,7 +211,7 @@ impl Engine {
         if self
             .previous
             .as_ref()
-            .is_some_and(|p| p.shift != sample.shift)
+            .is_some_and(|p| p.shift != sample.shift || p.sketch != sample.sketch)
         {
             self.tap_ok = false;
         }
@@ -246,6 +249,7 @@ impl Engine {
             if count == 2
                 && old.contacts.len() == 2
                 && sample.shift == old.shift
+                && sample.sketch == old.sketch
                 && sample
                     .contacts
                     .iter()
@@ -260,7 +264,9 @@ impl Engine {
                 );
                 let dx = (c.x + d.x - a.x - b.x) / 2.;
                 let dy = (c.y + d.y - a.y - b.y) / 2.;
-                if sample.shift {
+                // Shift switches between pan and orbit; a sketch swaps which one is the default.
+                let pan = sample.shift != sample.sketch;
+                if pan {
                     self.pending.pan_x += dx;
                     self.pending.pan_y += dy;
                 } else {
@@ -272,13 +278,17 @@ impl Engine {
                     self.pending.zoom += (after / before).ln();
                     let angle = (d.y - c.y).atan2(d.x - c.x) - (b.y - a.y).atan2(b.x - a.x);
                     let angle = (angle + PI).rem_euclid(2. * PI) - PI;
-                    self.pending.roll += self.intentional_roll(
+                    let roll = self.intentional_roll(
                         sample.ms,
                         angle,
                         (before + after) / 2.,
                         dx.hypot(dy),
                         (after - before).abs(),
                     );
+                    // A sketch is viewed flat: no accidental roll while panning it.
+                    if !(sample.sketch && pan) {
+                        self.pending.roll += roll;
+                    }
                 } else {
                     self.reset_twist();
                 }
@@ -329,6 +339,7 @@ mod tests {
             ms,
             contacts: vec![Contact { id, x, y: 30. }],
             shift: false,
+            sketch: false,
         }
     }
     fn lift(ms: f64) -> Sample {
@@ -336,6 +347,7 @@ mod tests {
             ms,
             contacts: vec![],
             shift: false,
+            sketch: false,
         }
     }
     #[test]
@@ -393,6 +405,7 @@ mod tests {
         Sample {
             ms,
             shift,
+            sketch: false,
             contacts: vec![
                 Contact {
                     id: 1,
@@ -631,6 +644,7 @@ mod tests {
                 },
             ],
             shift,
+            sketch: false,
         }
     }
     #[test]
@@ -669,12 +683,62 @@ mod tests {
                 },
             ],
             shift: false,
+            sketch: false,
         });
         let f = e.tick(8.);
         assert!((f.roll - PI / 2.).abs() < 1e-10);
         assert_eq!(f.orbit_x, 0.);
         assert_eq!(f.orbit_y, 0.);
         assert_eq!(f.zoom, 0.);
+    }
+    #[test]
+    fn sketch_pans_by_default_and_shift_orbits_and_rolls() {
+        let sketch = |sample: Sample| Sample {
+            sketch: true,
+            ..sample
+        };
+        let twist = |ms, shift| {
+            sketch(Sample {
+                ms,
+                contacts: vec![
+                    Contact {
+                        id: 2,
+                        x: 40.,
+                        y: 40.,
+                    },
+                    Contact {
+                        id: 1,
+                        x: 40.,
+                        y: 20.,
+                    },
+                ],
+                shift,
+                sketch: true,
+            })
+        };
+        for shift in [false, true] {
+            let mut e = Engine::default();
+            e.feed(sketch(pair(0., 0., 0., shift)));
+            e.feed(sketch(pair(8., 1., 2., shift)));
+            let f = e.tick(8.);
+            if shift {
+                assert_eq!(
+                    (f.orbit_x, f.orbit_y, f.pan_x, f.pan_y),
+                    (0.05, -0.025, 0., 0.)
+                );
+            } else {
+                assert_eq!((f.orbit_x, f.orbit_y, f.pan_x, f.pan_y), (0., 0., 1., 2.));
+            }
+            let mut e = Engine::default();
+            e.feed(sketch(pair(0., 0., 0., shift)));
+            e.feed(twist(8., shift));
+            let roll = e.tick(8.).roll;
+            assert!(if shift {
+                (roll - PI / 2.).abs() < 1e-10
+            } else {
+                roll == 0.
+            });
+        }
     }
     #[test]
     fn pinch_has_no_rotation() {
@@ -695,6 +759,7 @@ mod tests {
                 },
             ],
             shift: false,
+            sketch: false,
         });
         let f = e.tick(8.);
         assert!((f.zoom - 1.1_f64.ln()).abs() < 1e-12);
@@ -731,6 +796,7 @@ mod tests {
             ms: 32.,
             contacts: vec![],
             shift: false,
+            sketch: false,
         });
         assert!(e.tick(32.).frame_selection);
         assert!(e.tick(40.).is_zero());

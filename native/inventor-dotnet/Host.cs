@@ -201,6 +201,8 @@ public sealed class Host : IDisposable
                 if (reply is not null) _orbit = reply.Response.OrbitPoint;
                 UpdateDot(active ? _orbit : null);
                 frame.Shift = keys.Contains("Shift");
+                try { frame.Sketch = _app.ActiveEditObject is Inv.PlanarSketch or Inv.Sketch3D; }
+                catch (COMException) { }
                 frame.Active = active;
                 frame.Context = context;
                 frame.Camera = observed.Camera;

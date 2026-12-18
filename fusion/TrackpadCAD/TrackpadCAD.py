@@ -307,13 +307,20 @@ def _apply(viewport, value):
     viewport.refresh()
 
 
+def _in_sketch():
+    try:
+        return adsk.fusion.Sketch.cast(_app.activeEditObject) is not None
+    except Exception:
+        return False
+
+
 class FrameHandler(adsk.core.CustomEventHandler):
     def notify(self, args):
         global _touching, _swept
         if not _bridge or _bridge.stop_event.is_set():
             return
         frame = {"session": _session, "context": str(_context), "active": False,
-                 "shift": False, "toggle": False, "resumeAuto": False, "camera": None, "pick": None}
+                 "shift": False, "sketch": False, "toggle": False, "resumeAuto": False, "camera": None, "pick": None}
         try:
             viewport = _app.activeViewport
             document = _app.activeDocument
@@ -353,7 +360,7 @@ class FrameHandler(adsk.core.CustomEventHandler):
                         frame.update(centerChecked=True, center=_grid_cast(viewport))
                     except Exception:
                         _fail("center cast failed")
-                frame.update(context=context, active=active, shift="Shift" in keys,
+                frame.update(context=context, active=active, shift="Shift" in keys, sketch=_in_sketch(),
                              toggle=toggle, resumeAuto=resume, camera=current,
                              pick=_pick(viewport, point) if pick else None)
         except Exception:

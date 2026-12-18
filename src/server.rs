@@ -55,6 +55,7 @@ struct Page {
     active: bool,
     sdk: bool,
     shift: bool,
+    sketch: bool,
     url: String,
 }
 #[derive(Deserialize)]
@@ -109,7 +110,7 @@ impl App {
         // Only one native CAD host can own the pointer; the first in this order wins a tie.
         let native = NativeHost::ALL.into_iter().find_map(|host| {
             let bridge = host.bridge(self).lock().unwrap();
-            bridge.active().then_some(bridge.shift)
+            bridge.active().then_some((bridge.shift, bridge.sketch))
         });
         let settings = self.settings.read().unwrap();
         let pages = self.pages.lock().unwrap();
@@ -121,7 +122,12 @@ impl App {
             Ordering::Release,
         );
         self.control.shift.store(
-            native.unwrap_or_else(|| active.is_some_and(|p| p.shift)),
+            native.map_or_else(|| active.is_some_and(|p| p.shift), |(shift, _)| shift),
+            Ordering::Release,
+        );
+        self.control.sketch.store(
+            settings.sketch_pan
+                && native.map_or_else(|| active.is_some_and(|p| p.sketch), |(_, sketch)| sketch),
             Ordering::Release,
         );
         self.control.active.store(

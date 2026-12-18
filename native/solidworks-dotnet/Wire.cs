@@ -33,6 +33,7 @@ public sealed class Frame
     [DataMember(Name = "context")] public string Context = "";
     [DataMember(Name = "active")] public bool Active;
     [DataMember(Name = "shift")] public bool Shift;
+    [DataMember(Name = "sketch")] public bool Sketch;
     [DataMember(Name = "toggle")] public bool Toggle;
     [DataMember(Name = "resumeAuto")] public bool ResumeAuto;
     [DataMember(Name = "camera")] public Camera? Camera;

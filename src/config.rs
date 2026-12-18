@@ -21,6 +21,8 @@ pub struct Settings {
     pub invert_orbit: bool,
     pub invert_pan: bool,
     pub show_orbit_point: bool,
+    /// In a sketch, pan without Shift and orbit or roll with it.
+    pub sketch_pan: bool,
     pub auto_rotation_center: bool,
     pub start_enabled: bool,
     pub toggle_key: String,
@@ -42,6 +44,7 @@ impl Default for Settings {
             invert_orbit: false,
             invert_pan: false,
             show_orbit_point: false,
+            sketch_pan: true,
             auto_rotation_center: true,
             start_enabled: false,
             toggle_key: "F8".into(),
